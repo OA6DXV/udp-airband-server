@@ -464,10 +464,21 @@ async function main() {
   assert.strictEqual(ring.diagnostics().renderedFrames, 256);
   assert(ring.diagnostics().consumedFrames > 0);
   assert.strictEqual(ring.diagnostics().droppedFrames, 0);
+  const bunched = new MonoPcmRingBuffer({ inputSampleRate: 8000 });
+  bunched.appendInterleaved(new Float32Array(3200), 3200);
+  for (let i = 0; i < 25; i++) bunched.render(new Float32Array(128), 8000);
+  assert.equal(bunched.droppedFrames, 0, 'a transient 400 ms batch drains without losing audio');
+  const sustained = new MonoPcmRingBuffer({ inputSampleRate: 8000 });
+  sustained.appendInterleaved(new Float32Array(3200), 3200);
+  for (let i = 0; i < 14; i++) {
+    sustained.render(new Float32Array(128), 8000);
+    sustained.appendInterleaved(new Float32Array(128), 128);
+  }
+  assert.equal(sustained.overflows, 1, 'sustained excess latency must remain bounded');
   const overflowing = new MonoPcmRingBuffer({ inputSampleRate: 8000, targetLatencyMs: 20, highWaterMs: 100 });
-  overflowing.appendInterleaved(new Float32Array(1000), 1000);
-  assert.strictEqual(overflowing.diagnostics().receivedFrames, 1000);
-  assert.strictEqual(overflowing.diagnostics().droppedFrames, 840, 'worklet backlog trimming must be measurable');
+  overflowing.appendInterleaved(new Float32Array(1300), 1300);
+  assert.strictEqual(overflowing.diagnostics().receivedFrames, 1300);
+  assert.strictEqual(overflowing.diagnostics().droppedFrames, 1140, 'worklet backlog trimming must be measurable');
 
   console.log('Realtime Opus transport tests passed');
 }

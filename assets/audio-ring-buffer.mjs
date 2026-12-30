@@ -39,6 +39,9 @@ export class MonoPcmRingBuffer {
     this.inputChannels = channels;
     this.targetFrames = Math.max(2, Math.round(inputSampleRate * targetLatencyMs / 1000));
     this.highWaterFrames = Math.max(this.targetFrames + 2, Math.round(inputSampleRate * highWaterMs / 1000));
+    // A transport stall can dispatch several UDP batches in one render quantum.
+    // Allow a short excursion before trimming, without increasing startup delay.
+    this.burstAllowance = Math.round(inputSampleRate * Math.min(0.18, highWaterMs / 2000));
     this.capacityFrames = Math.max(this.highWaterFrames + 2, Math.round(inputSampleRate * capacitySeconds));
     this.maxDrift = maxDrift;
     this.buffer = new Float32Array(this.capacityFrames * channels);
@@ -53,6 +56,7 @@ export class MonoPcmRingBuffer {
     this.started = false;
     this.startDelay = 0;
     this.idleSeconds = Infinity;
+    this.aboveLimitSeconds = 0;
     this.lastCorrection = 0;
   }
 
@@ -78,15 +82,16 @@ export class MonoPcmRingBuffer {
     // A full UDP batch already supplies the startup queue. Leave a small
     // jitter margin instead of waiting an additional full target interval.
     if (!this.started && buffered >= this.targetFrames) this.startDelay = Math.min(this.startDelay, 0.03);
-    if (buffered > this.highWaterFrames) {
-      const keepFrames = Math.min(this.targetFrames, this.capacityFrames - 2, this.writeFrame);
-      const nextReadFrame = this.writeFrame - keepFrames;
-      this.droppedFrames += Math.max(0, Math.floor(nextReadFrame - this.readFrame));
-      this.readFrame = nextReadFrame;
-      this.started = false;
-      this.startDelay = 0;
-      this.overflows += 1;
-    }
+    if (buffered > Math.min(this.capacityFrames - 2, this.highWaterFrames + this.burstAllowance)) this.trimBacklog();
+  }
+
+  trimBacklog() {
+    const nextReadFrame = this.writeFrame - this.targetFrames;
+    this.droppedFrames += Math.max(0, Math.floor(nextReadFrame - this.readFrame));
+    this.readFrame = nextReadFrame;
+    this.startDelay = 0;
+    this.aboveLimitSeconds = 0;
+    this.overflows += 1;
   }
 
   resumeAfterIdle() {
@@ -116,8 +121,13 @@ export class MonoPcmRingBuffer {
       this.started = true;
     }
 
-    const buffered = this.availableFrames();
-    const errorRatio = (buffered - this.targetFrames) / Math.max(1, this.targetFrames);
+    if (this.availableFrames() > this.highWaterFrames) {
+      this.aboveLimitSeconds += (outputs[0].length - offset) / outputSampleRate;
+      if (this.aboveLimitSeconds > this.burstAllowance / this.inputSampleRate) this.trimBacklog();
+    } else {
+      this.aboveLimitSeconds = 0;
+    }
+    const errorRatio = (this.availableFrames() - this.targetFrames) / Math.max(1, this.targetFrames);
     this.lastCorrection = clamp(errorRatio * 0.0015, -this.maxDrift, this.maxDrift);
     const step = this.inputSampleRate / outputSampleRate * (1 + this.lastCorrection);
     for (let index = offset; index < outputs[0].length; index += 1) {
