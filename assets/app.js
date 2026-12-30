@@ -1,3 +1,5 @@
+import { decodeAdpcmFrame } from './adpcm-decoder.mjs';
+
 const startButton = document.getElementById('start');
 const gainInput = document.getElementById('gain');
 const gainLabel = document.getElementById('gainLabel');
@@ -30,7 +32,7 @@ const ctx = canvas.getContext('2d');
 
 const translations = {
   en: {
-    users: 'Users', gain: 'Gain', startAudio: 'Start Audio', mute: 'Mute', unmute: 'Unmute', buffered: 'Buffered', bandwidth: 'Bandwidth', lastHeardTime: 'Last Heard Time', mode: 'Mode', level: 'Level', localTime: 'Local Time', disconnected: 'Disconnected', waitingUdp: 'Waiting for UDP', connected: 'Connected', idle: 'Push to Reconnect', pushDisconnect: 'Push to disconnect', stopStream: 'Stop stream', returnHome: 'Click to return home', normalUnavailable: 'Normal unavailable', compressed: 'Normal', uncompressed: 'RAW', switchMode: 'Switch audio mode', never: 'never', now: 'Now',
+    users: 'Listeners', gain: 'Gain', startAudio: 'Start Audio', mute: 'Mute', unmute: 'Unmute', buffered: 'Buffered', bandwidth: 'Bandwidth', lastHeardTime: 'Last Heard Time', mode: 'Mode', level: 'Level', localTime: 'Local Time', disconnected: 'Disconnected', waitingUdp: 'Waiting for UDP', connected: 'Connected', idle: 'Push to Reconnect', pushDisconnect: 'Push to disconnect', stopStream: 'Stop stream', returnHome: 'Click to return home', normalUnavailable: 'Normal unavailable', compressed: 'Normal', uncompressed: 'RAW', switchMode: 'Switch audio mode', never: 'never', now: 'Now',
     audioUnavailable: 'Audio unavailable. Use HTTPS and a browser with AudioWorklet support.', opusLive: 'Low Data', opusLiveUnavailable: 'Low Data unavailable', modeUnavailable: 'Mode unavailable',
     serverDisconnected: 'Connection to the server was lost. Reconnecting...',
     serverRestarted: 'The server restarted. This page reconnected; refresh if audio does not resume.',
@@ -41,7 +43,7 @@ const translations = {
     accept: 'Accept',
   },
   es: {
-    users: 'Usuarios', gain: 'Ganancia', startAudio: 'Iniciar audio', mute: 'Silenciar', unmute: 'Activar audio', buffered: 'Buffer', bandwidth: 'Ancho de banda', lastHeardTime: 'Ultima transmision', mode: 'Modo', level: 'Nivel', localTime: 'Hora local', disconnected: 'Desconectado', waitingUdp: 'Esperando UDP', connected: 'Conectado', idle: 'Presiona para reconectar', pushDisconnect: 'Presiona para desconectar', stopStream: 'Detener stream', returnHome: 'Click para volver a la pagina principal', normalUnavailable: 'Normal no disponible', compressed: 'Normal', uncompressed: 'RAW', switchMode: 'Cambiar modo de audio', never: 'nunca', now: 'Ahora',
+    users: 'Oyentes', gain: 'Ganancia', startAudio: 'Iniciar audio', mute: 'Silenciar', unmute: 'Activar audio', buffered: 'Buffer', bandwidth: 'Ancho de banda', lastHeardTime: 'Ultima transmision', mode: 'Modo', level: 'Nivel', localTime: 'Hora local', disconnected: 'Desconectado', waitingUdp: 'Esperando UDP', connected: 'Conectado', idle: 'Presiona para reconectar', pushDisconnect: 'Presiona para desconectar', stopStream: 'Detener stream', returnHome: 'Click para volver a la pagina principal', normalUnavailable: 'Normal no disponible', compressed: 'Normal', uncompressed: 'RAW', switchMode: 'Cambiar modo de audio', never: 'nunca', now: 'Ahora',
     audioUnavailable: 'Audio no disponible. Usa HTTPS y un navegador compatible con AudioWorklet.', opusLive: 'Internet lento', opusLiveUnavailable: 'Internet lento no disponible', modeUnavailable: 'Modo no disponible',
     serverDisconnected: 'Se perdio la conexion con el servidor. Reconectando...',
     serverRestarted: 'El servidor se reinicio. Esta pagina se reconecto; actualiza si el audio no vuelve.',
@@ -113,18 +115,6 @@ const waveformBarWidth = 6;
 const waveformBarGap = 6;
 const waveformMinBarHeight = 4;
 const waveformVisualGain = 3;
-const adpcmIndexTable = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
-const adpcmStepTable = [
-  7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
-  19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
-  50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
-  130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
-  337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
-  876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
-  2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
-  5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
-  15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-];
 const clientId = getClientId();
 const configuredBasePath = document.querySelector('base')?.getAttribute('href') || '/';
 const appBasePath = new URL(configuredBasePath, location.origin).pathname.replace(/\/?$/, '/');
@@ -194,7 +184,7 @@ statusEl.addEventListener('click', () => {
     resumeStream();
     return;
   }
-  if (streamConfirmed && controlWs && controlWs.readyState === WebSocket.OPEN) {
+  if (audioStarted && controlWs && controlWs.readyState === WebSocket.OPEN) {
     pauseStream();
   }
 });
@@ -211,11 +201,30 @@ startButton.addEventListener('click', () => {
   startAudioPlayback().catch(handlePlaybackError);
 });
 
+async function recoverPlayback() {
+  if (!audioStarted || streamPaused || streamUnavailable || !audioContext) return;
+  connectControlWebSocket();
+  if (audioContext.state === 'running') return;
+  try {
+    requestBackgroundPlaybackSession();
+    await audioContext.resume();
+  } catch (error) {
+    console.warn('Playback recovery requires user interaction:', error.message);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') recoverPlayback();
+});
+window.addEventListener('pageshow', recoverPlayback);
+window.addEventListener('focus', recoverPlayback);
+
 async function startAudioPlayback() {
   if (audioStarted) {
     if (audioContext && audioContext.state !== 'running') {
       requestBackgroundPlaybackSession();
       await audioContext.resume();
+      if (!muted) return;
     }
     muted = !muted;
     applyOutputGain();
@@ -321,9 +330,7 @@ function connectControlWebSocket() {
         lastUdpAt = message.lastHeardAt || message.lastUdpAt || 0;
         lastHeardLabel = message.lastHeardLabel || 'never';
         lastHeardEl.textContent = localizeLastHeard(lastHeardLabel);
-        if (message.hasUdp || message.packetCount > 0) {
-          streamConfirmed = true;
-        }
+        streamConfirmed = Boolean(message.hasUdp);
         updateConnectionState();
       }
     }
@@ -345,7 +352,7 @@ async function probeOpusRealtimeSupport() {
 
 function loadOpusRealtimeModule() {
   if (!opusRealtimeModulePromise) {
-    const version = encodeURIComponent(config.softwareVersion || '2.0-preview');
+    const version = encodeURIComponent(config.softwareVersion || '');
     opusRealtimeModulePromise = import(`${appPath('assets/opus-webcodecs.mjs')}?v=${version}`)
       .catch((error) => {
         opusRealtimeModulePromise = null;
@@ -559,10 +566,7 @@ function startOpusRealtime() {
       socket.addEventListener('message', (event) => {
         if (generation !== opusRealtimeGeneration || !(event.data instanceof ArrayBuffer)) return;
         receivedBytes += event.data.byteLength;
-        streamConfirmed = true;
         opusRealtimeDecoder?.push(event.data).catch(() => {});
-        lastAudioAt = Date.now();
-        updateConnectionState();
       });
       socket.addEventListener('open', updateConnectionState, { once: true });
       socket.addEventListener('close', () => {
@@ -588,7 +592,7 @@ async function ensureOpusRealtimeWorklet() {
   }
   if (opusRealtimeWorkletNode) return opusRealtimeWorkletNode;
   if (!opusRealtimeWorkletPromise) {
-    const version = encodeURIComponent(config.softwareVersion || '2.0-preview');
+    const version = encodeURIComponent(config.softwareVersion || '');
     opusRealtimeWorkletPromise = audioContext.audioWorklet.addModule(`${appPath('assets/audio-worklet.mjs')}?v=${version}`)
       .then(() => {
         if (!audioContext || audioContext.state === 'closed') throw new Error('AudioContext closed during Worklet initialization');
@@ -634,6 +638,8 @@ function deliverOpusRealtimePcm(samples, frames, sampleRate, channels, timing = 
     return;
   }
   if (samples.length > 0) {
+    streamConfirmed = true;
+    updateConnectionState();
     latestWave = samples.slice(Math.max(0, samples.length - 4096));
     lastPeak = Math.max(lastPeak * 0.92, peakOf(samples));
     lastAudioAt = Date.now();
@@ -790,60 +796,6 @@ function scheduleAudio(samples, frames) {
   opusRealtimeDeliveredFrames += frames;
 }
 
-function decodeAdpcmFrame(arrayBuffer) {
-  const view = new DataView(arrayBuffer);
-  if (view.byteLength < 24
-    || view.getUint8(0) !== 0x41
-    || view.getUint8(1) !== 0x44
-    || view.getUint8(2) !== 0x50
-    || view.getUint8(3) !== 0x31) {
-    return null;
-  }
-
-  const channels = view.getUint8(4);
-  const headerBytes = view.getUint16(6, true);
-  const sampleRate = view.getUint32(8, true);
-  const frames = view.getUint16(16, true);
-  const payloadBytes = view.getUint16(18, true);
-  if (![1, 2].includes(channels) || headerBytes !== 20 + channels * 4 || frames < 1 || view.byteLength < headerBytes + payloadBytes) {
-    return null;
-  }
-
-  const states = [];
-  const samples = new Float32Array(frames * channels);
-  for (let channel = 0; channel < channels; channel += 1) {
-    const stateOffset = 20 + channel * 4;
-    const predictor = view.getInt16(stateOffset, true);
-    const index = view.getUint8(stateOffset + 2);
-    states.push({ predictor, index });
-    samples[channel] = predictor / 32768;
-  }
-
-  let nibbleIndex = 0;
-  for (let frame = 1; frame < frames; frame += 1) {
-    for (let channel = 0; channel < channels; channel += 1) {
-      const byteValue = view.getUint8(headerBytes + Math.floor(nibbleIndex / 2));
-      const code = nibbleIndex % 2 === 0 ? byteValue & 0x0f : byteValue >> 4;
-      const sample = decodeAdpcmNibble(code, states[channel]);
-      samples[frame * channels + channel] = sample / 32768;
-      nibbleIndex += 1;
-    }
-  }
-
-  return { samples, frames, channels, sampleRate };
-}
-
-function decodeAdpcmNibble(code, state) {
-  const step = adpcmStepTable[state.index] || 7;
-  let delta = step >> 3;
-  if (code & 4) delta += step;
-  if (code & 2) delta += step >> 1;
-  if (code & 1) delta += step >> 2;
-  state.predictor = clamp(state.predictor + ((code & 8) ? -delta : delta), -32768, 32767);
-  state.index = clamp(state.index + adpcmIndexTable[code], 0, adpcmStepTable.length - 1);
-  return state.predictor;
-}
-
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
@@ -894,7 +846,7 @@ function updateStatusLabel() {
     statusText.textContent = t('idle');
     return;
   }
-  statusText.textContent = t(currentStatusKey);
+  statusText.textContent = t(currentStatusKey === 'waitingUdp' && audioStarted && statusHovering ? 'pushDisconnect' : currentStatusKey);
 }
 
 function draw() {

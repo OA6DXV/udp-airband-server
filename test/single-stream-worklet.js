@@ -66,18 +66,20 @@ function fixture(secure = true) {
     appPath: value => '/' + value, appWebSocketUrl: value => 'wss://example/' + value,
     loadOpusRealtimeModule: async () => ({ OpusWebCodecsDecoder: Decoder }),
   });
-  const tables = source.match(/const adpcmIndexTable = [\s\S]*?(?=const clientId =)/)[0];
-  vm.runInContext(tables + '\n' + functions([
+  sandbox.decodeAdpcmFrame = decodeAdpcmFrame;
+  vm.runInContext(functions([
     'startAudioPlayback', 'startSelectedMode', 'startRaw', 'startNormal', 'startAdpcm', 'stopRaw', 'stopNormal',
     'startOpusRealtime', 'ensureOpusRealtimeWorklet', 'ensurePcmWorkletConnected', 'configureOpusRealtimeWorklet',
     'resetOpusRealtimeWorklet', 'stopOpusRealtime', 'deliverOpusRealtimePcm',
-    'handleOpusRealtimeError', 'handlePlaybackError', 'scheduleAudio', 'decodeAdpcmFrame', 'decodeAdpcmNibble',
+    'handleOpusRealtimeError', 'handlePlaybackError', 'scheduleAudio',
     'clamp', 'peakOf',
   ]), sandbox);
   return sandbox;
 }
 
+let decodeAdpcmFrame;
 async function main() {
+  ({ decodeAdpcmFrame } = await import('../assets/adpcm-decoder.mjs'));
   const insecure = fixture(false);
   Socket.opened = [];
   await assert.rejects(vm.runInContext('startAudioPlayback()', insecure), /AudioWorklet requires HTTPS/);

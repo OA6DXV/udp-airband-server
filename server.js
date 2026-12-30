@@ -23,10 +23,8 @@ const {
 const {
   addListenerBytes,
   addListenerMode,
-  ensureListenerStats,
-  getActiveListeners,
+  uniqueListenerCount,
   getLastHeard,
-  pruneInactiveListeners,
   removeWsClient,
   removeListenerMode,
 } = require('./lib/listeners');
@@ -521,9 +519,8 @@ function attachUpgradeHandler(server) {
       connectionLogMode = monitorOnly ? 'control-monitor' : 'control';
       stream.controlClients.set(socket, clientId);
       if (monitorOnly) stream.monitorClients.add(socket);
-      if (!monitorOnly) addListenerMode(stream, clientId, 'control');
       sendWsJson(socket, streamConfig(stream));
-      recordClientActivity('connected', stream.name, connectionLogMode, clientId, remoteAddress);
+      if (!monitorOnly) recordClientActivity('connected', stream.name, connectionLogMode, clientId, remoteAddress);
     } else if (socketType === 'adpcm' || socketType === 'opus-live') {
       compressed.serveWebSocket(stream, clientId, socket, socketType);
       recordClientActivity('connected', stream.name, socketType, clientId, remoteAddress);
@@ -547,7 +544,7 @@ function attachUpgradeHandler(server) {
     attachWebSocketLifecycle(socket, {
       head,
       onDisconnect: () => {
-        if (!socket.internalAudioRelay) recordClientActivity('disconnected', stream.name, connectionLogMode, clientId, remoteAddress);
+        if (!socket.internalAudioRelay && connectionLogMode !== 'control-monitor') recordClientActivity('disconnected', stream.name, connectionLogMode, clientId, remoteAddress);
         removeWsClient(stream, socket);
       },
     });
@@ -986,8 +983,8 @@ function adminStreamState(stream) {
   return {
     ...streamFileEntry(stream),
     sectionId: stream.sectionId || '',
-    activeListeners: getActiveListeners(stream).length,
-    hasUdp: stream.packetCount > 0,
+    activeListeners: stream.listenerStats.size,
+    hasUdp: stream.packetCount > 0 && Date.now() - stream.lastUdpAt < 3000,
     lastUdpAt: stream.lastUdpAt,
   };
 }
@@ -1002,6 +999,7 @@ function getWebAdminState() {
     version: SOFTWARE_VERSION,
     uptimeSeconds: Math.floor(process.uptime()),
     activeUsers: clientLifecycleLog.activeCount(),
+    activeListeners: uniqueListenerCount(streams),
     configPath,
     runtimeMode,
     streams: layout.streams.map(adminStreamState),
@@ -1041,13 +1039,17 @@ function streamConfig(stream) {
 
 function broadcastStreamStats() {
   const now = Date.now();
+  const totalListeners = uniqueListenerCount(streams);
   for (const stream of streams) {
-    pruneInactiveListeners(stream, now);
     const lastHeard = getLastHeard(stream, now);
     const elapsedSeconds = Math.max(0.001, (now - stream.lastStatsAt) / 1000);
     stream.lastStatsByteCount = stream.byteCount;
     stream.lastStatsAt = now;
 
+    for (const stats of stream.listenerStats.values()) {
+      stats.bitsPerSecond = Math.max(0, (stats.bytes - stats.lastBytes) * 8 / elapsedSeconds);
+      stats.lastBytes = stats.bytes;
+    }
     for (const [client, clientId] of stream.controlClients) {
       if (client.destroyed || client.writableLength > MAX_SOCKET_BUFFER_BYTES) {
         logger.warn('control_client_backpressure', { stream: stream.name, client: clientId, writableLength: client.writableLength });
@@ -1055,18 +1057,17 @@ function broadcastStreamStats() {
         removeWsClient(stream, client);
         continue;
       }
-      const listenerStats = ensureListenerStats(stream, clientId);
-      const listenerBitsPerSecond = Math.max(0, (listenerStats.bytes - listenerStats.lastBytes) * 8 / elapsedSeconds);
-      listenerStats.lastBytes = listenerStats.bytes;
+      const listenerBitsPerSecond = stream.listenerStats.get(clientId)?.bitsPerSecond || 0;
       sendWsJson(client, {
         type: 'stats',
+        totalListeners,
         listenerBitsPerSecond,
         lastHeardAt: lastHeard.at,
         lastHeardLabel: lastHeard.label,
         secondsSinceLastHeard: lastHeard.secondsSince,
         levelPeak: now - stream.levelPeakAt > 400 ? 0 : stream.levelPeak,
-        hasUdp: stream.packetCount > 0,
-        activeListeners: getActiveListeners(stream).length,
+        hasUdp: stream.packetCount > 0 && Date.now() - stream.lastUdpAt < 3000,
+        activeListeners: stream.listenerStats.size,
         softwareVersion: SOFTWARE_VERSION,
         serverInstanceId,
       });
@@ -1082,14 +1083,14 @@ function buildListStatus(now = Date.now()) {
       lastHeardAt: lastHeard.at,
       lastHeardLabel: lastHeard.label,
       secondsSinceLastHeard: lastHeard.secondsSince,
-      hasUdp: stream.packetCount > 0,
-      activeListeners: getActiveListeners(stream).length,
+      hasUdp: stream.packetCount > 0 && Date.now() - stream.lastUdpAt < 3000,
+      activeListeners: stream.listenerStats.size,
     };
   });
   return {
     type: 'listStatus',
     streams: streamStates,
-    activeUsers: Math.max(0, ...streamStates.map((stream) => stream.activeListeners)),
+    activeUsers: uniqueListenerCount(streams),
   };
 }
 

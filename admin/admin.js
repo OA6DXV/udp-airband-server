@@ -39,7 +39,7 @@ const translations = {
     loading: 'Loading',
     language: 'Language',
     serverOverview: 'Server overview',
-    activeUsers: 'Active users',
+    activeUsers: 'Listeners / Connected',
     configuredStreams: 'Configured streams',
     uptime: 'Uptime',
     configuration: 'Configuration',
@@ -51,7 +51,7 @@ const translations = {
     twelveHoursAgo: '12 hours ago',
     now: 'Now',
     streams: 'Streams',
-    streamsDescription: 'Stream settings are saved to streams.json; order and sections are saved in the database.',
+    streamsDescription: 'Stream settings, order and sections are saved in streams.json.',
     sections: 'Receiver sections',
     sectionsDescription: 'Group streams on the public list.',
     addSection: '+ Add section',
@@ -123,7 +123,7 @@ const translations = {
     loading: 'Cargando',
     language: 'Idioma',
     serverOverview: 'Resumen del servidor',
-    activeUsers: 'Usuarios activos',
+    activeUsers: 'Oyentes / Conectados',
     configuredStreams: 'Streams configurados',
     uptime: 'Tiempo activo',
     configuration: 'Configuración',
@@ -135,7 +135,7 @@ const translations = {
     twelveHoursAgo: 'Hace 12 horas',
     now: 'Ahora',
     streams: 'Streams',
-    streamsDescription: 'La configuración se guarda en streams.json; el orden y las secciones se guardan en la base de datos.',
+    streamsDescription: 'La configuración, el orden y las secciones se guardan en streams.json.',
     sections: 'Secciones de receptores',
     sectionsDescription: 'Agrupa los streams en la página pública.',
     addSection: '+ Agregar sección',
@@ -357,7 +357,7 @@ async function loadState(renderStreams) {
     const state = await request('/api/state');
     softwareVersion = state.version;
     versionEl.textContent = softwareVersion;
-    document.getElementById('activeUsers').textContent = state.activeUsers;
+    document.getElementById('activeUsers').textContent = `${state.activeListeners} / ${state.activeUsers}`;
     document.getElementById('streamCount').textContent = state.streams.length;
     document.getElementById('uptime').textContent = formatDuration(state.uptimeSeconds);
     document.getElementById('configPath').textContent = state.configPath;

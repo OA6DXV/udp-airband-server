@@ -50,7 +50,7 @@ async function main() {
     createGain: () => ({ gain: { value: 1 }, connect() {} }),
   };
   const sandbox = {
-    globalMode: 'opus', globalPaused: false, streamsUnavailable: false,
+    globalMode: 'opus', globalPaused: false, streamsUnavailable: false, totalListeners: 0,
     multiPlaybackRequested: true, window: { AudioDecoder: {} },
     WebSocket: Socket, AudioWorkletNode: Worklet, Float32Array, ArrayBuffer,
     Date: { now: () => testNow }, Math, Number, String, encodeURIComponent, console: { warn() {} },

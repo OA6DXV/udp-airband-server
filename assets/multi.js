@@ -33,7 +33,7 @@ const modeButtons = Array.from(document.querySelectorAll('.multi-mode-button'));
 
 const translations = {
   en: {
-    users: 'Users', localTime: 'Local Time', disconnected: 'Disconnected', waitingUdp: 'Waiting for UDP',
+    users: 'Listeners', localTime: 'Local Time', disconnected: 'Disconnected', waitingUdp: 'Waiting for UDP',
     connected: 'Connected', idle: 'Push to Reconnect', pushDisconnect: 'Push to disconnect', stopStream: 'Stop stream', lastHeard: 'Last Heard',
     mode: 'Mode', audio: 'Audio', startAudio: 'Start', mute: 'Mute', unmute: 'Unmute', compressed: 'Normal',
     uncompressed: 'RAW', streamName: 'Stream', level: 'Level', never: 'never', now: 'Now',
@@ -52,7 +52,7 @@ const translations = {
     reload: 'Reload',
   },
   es: {
-    users: 'Usuarios', localTime: 'Hora local', disconnected: 'Desconectado', waitingUdp: 'Esperando UDP',
+    users: 'Oyentes', localTime: 'Hora local', disconnected: 'Desconectado', waitingUdp: 'Esperando UDP',
     connected: 'Conectado', idle: 'Presiona para reconectar', pushDisconnect: 'Presiona para desconectar', stopStream: 'Detener stream', lastHeard: 'Ultima transmision',
     mode: 'Modo', audio: 'Audio', startAudio: 'Iniciar', mute: 'Silenciar', unmute: 'Activar', compressed: 'Normal',
     uncompressed: 'RAW', streamName: 'Stream', level: 'Nivel', never: 'nunca', now: 'Ahora',
@@ -76,6 +76,7 @@ let language = localStorage.getItem('udp-airband-language') || 'en';
 if (!translations[language]) language = 'en';
 let audioContext;
 let globalPaused = false;
+let totalListeners = 0;
 let statusHovering = false;
 let players = [];
 let multiPlaybackRequested = false;
@@ -124,7 +125,7 @@ statusEl.addEventListener('click', () => {
   if (globalPaused) {
     globalPaused = false;
     players.forEach((player) => player.resume());
-  } else if (players.some((player) => player.confirmed)) {
+  } else if (multiPlaybackRequested) {
     globalPaused = true;
     players.forEach((player) => player.pause());
   }
@@ -282,7 +283,7 @@ function updateMediaSessionMetadata() {
   if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
   navigator.mediaSession.metadata = new MediaMetadata({
     title: 'Multi Stream',
-    artist: streams.map((stream) => stream.label).join(', '),
+    artist: players.map((player) => player.stream.label).join(', '),
     album: 'UDP Airband Server',
   });
   try {
@@ -323,7 +324,7 @@ function updateModeControls() {
 }
 
 function updateHeader() {
-  activeUsersEl.textContent = String(players.reduce((max, player) => Math.max(max, player.activeListeners || 0), 0));
+  activeUsersEl.textContent = String(totalListeners);
   const totalBps = players.reduce((total, player) => total + player.bandwidth, 0);
   totalBandwidthEl.textContent = globalPaused || totalBps <= 0 ? 'Idle' : formatBandwidth(totalBps);
   if (globalPaused) {
@@ -352,7 +353,7 @@ function setHeaderStatus(state, key) {
     statusText.textContent = t('idle');
     return;
   }
-  statusText.textContent = t(key);
+  statusText.textContent = t(key === 'waitingUdp' && multiPlaybackRequested && statusHovering ? 'pushDisconnect' : key);
 }
 
 function updateServerInstance(nextServerInstanceId) {
@@ -460,12 +461,11 @@ class MultiStreamPlayer {
   constructor(stream) {
     this.stream = stream;
     this.config = { ...stream };
-    this.clientId = getClientId(stream.name);
+    this.clientId = getClientId();
     this.mode = globalMode;
     this.currentMode = '';
     this.controlOpen = false;
     this.confirmed = false;
-    this.activeListeners = 0;
     this.lastHeardLabel = 'never';
     this.lastHeardAt = 0;
     this.started = false;
@@ -611,10 +611,10 @@ class MultiStreamPlayer {
           updateMediaSessionMetadata();
         }
       } else if (message.type === 'stats') {
-        this.activeListeners = message.activeListeners || 0;
+        totalListeners = message.totalListeners || 0;
         this.lastHeardAt = message.lastHeardAt || 0;
         this.lastHeardLabel = message.lastHeardLabel || 'never';
-        if (message.hasUdp) this.confirmed = true;
+        this.confirmed = Boolean(message.hasUdp);
       }
       this.updateLabels();
       updateHeader();
@@ -692,7 +692,6 @@ class MultiStreamPlayer {
       socket.addEventListener('message', (event) => {
         if (generation !== this.socketGeneration || !(event.data instanceof ArrayBuffer)) return;
         this.receivedBytes += event.data.byteLength;
-        this.confirmed = true;
         if (this.currentMode === 'opus') {
           this.decoder?.push(event.data).catch(() => {});
         } else if (this.currentMode === 'adpcm') {
@@ -742,6 +741,7 @@ class MultiStreamPlayer {
       });
       this.workletConfiguration = key;
     }
+    this.confirmed = true;
     this.peak = Math.max(this.peak * 0.55, peakOf(samples));
     this.lastAudioAt = Date.now();
     this.worklet.port.postMessage({ type: 'samples', buffer: samples.buffer, frames, channels, resume: timing.resume === true }, [samples.buffer]);
@@ -874,7 +874,7 @@ function formatBandwidth(bitsPerSecond) {
 }
 
 function getClientId() {
-  const key = 'udp-airband-multi-client-id';
+  const key = 'udp-airband-client-id';
   let value = localStorage.getItem(key);
   if (!value) {
     value = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;

@@ -30,7 +30,7 @@
   <main>
     <section class="overview" aria-label="Server overview" data-i18n-aria="serverOverview">
       <div>
-        <span data-i18n="activeUsers">Active users</span>
+        <span data-i18n="activeUsers">Listeners / Connected</span>
         <strong id="activeUsers">0</strong>
       </div>
       <div>
@@ -187,7 +187,7 @@
       <td data-label="Section" data-i18n-label="section"><select name="sectionId"></select></td>
       <td data-label="UDP host" data-i18n-label="udpHost"><input name="udpHost" required autocomplete="off"></td>
       <td data-label="UDP port" data-i18n-label="udpPort"><input name="udpPort" required type="number" min="1" max="65535" inputmode="numeric"></td>
-      <td data-label="Sample rate" data-i18n-label="sampleRate"><input name="sampleRate" required type="number" min="1000" step="1" inputmode="numeric"></td>
+      <td data-label="Sample rate" data-i18n-label="sampleRate"><input name="sampleRate" required type="number" min="1000" max="96000" step="1" inputmode="numeric"></td>
       <td data-label="Channels" data-i18n-label="channels">
         <select name="channels">
           <option value="1" data-i18n="mono">Mono</option>

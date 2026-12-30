@@ -12,6 +12,9 @@ const streams = [
 
 const names = (items, groups = sections) => loadStreamsFromConfig({ sections: groups, streams: items }, { defaultUdpHost: '0.0.0.0' }).map((stream) => stream.name);
 const original = JSON.stringify(streams);
+for (const invalid of [{ name: 'multi' }, { sampleRate: 96001 }]) {
+  assert.throws(() => names([{ ...streams[0], ...invalid }]), /reserved|sampleRate/);
+}
 assert.deepEqual(names(streams), ['arequipa-twr', 'arequipa-gnd', 'cusco-app', 'cusco-twr', 'pisco-twr', 'ungrouped-a', 'ungrouped-b']);
 assert.deepEqual(names(streams, [sections[2], sections[0], sections[1]]), ['pisco-twr', 'arequipa-twr', 'arequipa-gnd', 'cusco-app', 'cusco-twr', 'ungrouped-a', 'ungrouped-b']);
 assert.deepEqual(names([...streams].reverse()), ['arequipa-gnd', 'arequipa-twr', 'cusco-twr', 'cusco-app', 'pisco-twr', 'ungrouped-b', 'ungrouped-a']);

@@ -164,19 +164,20 @@ async function run() {
       liveSockets.push(await openControlWebSocket(publicPort, '/test/control?clientId=live-client-monitor&monitor=1', { 'X-Forwarded-For': '8.8.8.99' }));
       liveSockets.push(await openControlWebSocket(publicPort, '/test/control?clientId=live-client-local'));
       const live = await requestJson(adminPort, '/api/users/geo?mode=live');
-      assert.strictEqual(live.totalActiveListeners, 4, 'multiple sockets per client must not inflate the connected-user count');
-      assert.strictEqual(live.totalListeners, 3, 'different clients in the same anonymized subnet must each count');
+      assert.strictEqual(live.totalActiveListeners, 3, 'exclude monitors and count multiple sockets per visitor once');
+      assert.strictEqual(live.totalListeners, 2, 'different clients in the same anonymized subnet must each count');
+      assert.equal((await requestJson(adminPort, '/api/state')).activeListeners, 1, 'only one visitor has open audio');
       assert.strictEqual(live.unlocatedListeners, 1);
-      assert.strictEqual(live.countries[0].listeners, 3);
-      assert.deepStrictEqual(live.countries[0].topCities, [{ city: 'Cusco', listeners: 3 }]);
+      assert.strictEqual(live.countries[0].listeners, 2);
+      assert.deepStrictEqual(live.countries[0].topCities, [{ city: 'Cusco', listeners: 2 }]);
       assert.doesNotMatch(JSON.stringify(live), /8\.8\.8|127\.0\.0|live-client|anonymizedIp|connectedAt/);
       liveSockets[0].close();
       await waitFor(() => output.includes('client_connected'));
-      assert.strictEqual((await requestJson(adminPort, '/api/users/geo?mode=live')).totalActiveListeners, 4);
+      assert.strictEqual((await requestJson(adminPort, '/api/users/geo?mode=live')).totalActiveListeners, 3);
       liveSockets[1].close();
       await waitFor(async () => {
         const current = await requestJson(adminPort, '/api/users/geo?mode=live');
-        return current.totalListeners === 2 && current.totalActiveListeners === 3;
+        return current.totalListeners === 1 && current.totalActiveListeners === 2;
       });
     } finally {
       liveSockets.forEach((connection) => connection.close());
@@ -283,6 +284,17 @@ async function run() {
     assert.equal(updatedPlayer.socket.destroyed, false);
     const list = await openControlWebSocket(publicPort, '/status');
     assert.equal((await list.waitForMessage('listStatus')).streams.length, 2);
+    const otherAudio = await openControlWebSocket(publicPort, '/second/audio?clientId=second-listener');
+    const sameBrowser = await openControlWebSocket(publicPort, '/second/audio?clientId=integration-updated-player');
+    const duplicate = await openControlWebSocket(publicPort, '/second/audio?clientId=second-listener');
+    duplicate.close();
+    const reopened = await openControlWebSocket(publicPort, '/status');
+    const snapshot = await reopened.waitForMessage('listStatus');
+    assert.equal(snapshot.activeUsers, 2);
+    assert.deepEqual(snapshot.streams.map(s => s.activeListeners), [1, 2]);
+    reopened.close();
+    sameBrowser.close();
+    otherAudio.close();
     const reorderPlayer = await openControlWebSocket(publicPort, '/test/control?clientId=reorder-player');
     await reorderPlayer.waitForMessage('config');
     const reordered = { sections: [section], streams: [secondStream, ...layoutOnly.streams] };
