@@ -467,9 +467,9 @@ Los tres perfiles usan AudioWorklet y requieren HTTPS o localhost. Internet lent
 
 No hay opciones de audio que configurar en server.conf ni en la linea de comandos. Las secciones antiguas [compressed] y [audio] se ignoran; el servidor no agrega ni modifica sus parametros. AAC, HLS, Ogg y sus fallbacks fueron retirados. El servidor requiere el modulo nativo y libopus para ofrecer los tres perfiles.
 
-Cuando deja de llegar UDP, Internet lento completa la última trama y entrega las muestras pendientes de libopus una sola vez. Durante la pausa solo continúa el tráfico de control. El reloj local del AudioWorklet da un margen inicial de 100 ms y permite reproducir incluso ráfagas más cortas sin esperar otro paquete.
+Cuando deja de llegar UDP, Internet lento completa la última trama y entrega las muestras pendientes de libopus una sola vez. Durante la pausa solo continúa el tráfico de control. El reloj local del AudioWorklet da un margen inicial máximo de 100 ms y permite reproducir incluso ráfagas más cortas sin esperar otro paquete.
 
-Todos los oyentes de una frecuencia comparten un encoder Opus. Cuando se va el ultimo oyente, se conserva durante 10 segundos. Los frames completos se codifican y envian inmediatamente al llegar por UDP; el AudioWorklet controla el ritmo de reproduccion. El buffer de inicio sigue siendo 100 ms.
+Todos los oyentes de una frecuencia comparten un encoder Opus. Cuando se va el ultimo oyente, se conserva durante 10 segundos. Los frames completos se codifican y envian inmediatamente al llegar por UDP; el AudioWorklet controla el ritmo de reproduccion. Con 100 ms de audio acumulado, quedan como máximo 30 ms de espera inicial. Tras una interrupción inferior a 200 ms, la reproducción se reanuda de inmediato. Estos límites se refieren solo a la cola de reproducción.
 
 Normal envia el mismo frame ADPCM a todos los oyentes y deja de consumir ancho de banda de audio si no llega UDP. Cada frame lleva su estado de decodificacion para reanudar tras un silencio.
 

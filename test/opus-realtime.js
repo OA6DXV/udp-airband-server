@@ -423,7 +423,26 @@ async function main() {
       assert(firstAudio >= 795 && firstAudio <= 805, 'resume latency must remain at the existing 100 ms queue target');
       assert(output.filter((value) => value > 0.01).length >= 158, 'even a single 20 ms transmission must be played in full');
       assert.strictEqual(resumedRing.started, false);
+      resumedRing.render(new Float32Array(2000), 8000);
     }
+  }
+  {
+    const jitter = new MonoPcmRingBuffer({ inputSampleRate: 8000 });
+    const batch = new Float32Array(800).fill(.25);
+    const receive = () => { jitter.resumeAfterIdle(); jitter.appendInterleaved(batch, 800); };
+    receive();
+    const start = new Float32Array(1600);
+    jitter.render(start, 8000);
+    assert(start.findIndex(value => value > .1) <= 240);
+    assert.equal(jitter.started, false);
+    receive();
+    receive();
+    const recovered = new Float32Array(640);
+    jitter.render(recovered, 8000);
+    assert(recovered.every(value => value > .1), 'resume immediately after a short stall');
+    receive();
+    receive();
+    assert.equal(jitter.droppedFrames, 0, 'packet bunching after a stall must not force a queue reset');
   }
   const ring = new MonoPcmRingBuffer({ inputSampleRate: 8000, channels: 2, targetLatencyMs: 20, highWaterMs: 100 });
   const stereo = new Float32Array(160 * 2);

@@ -52,6 +52,7 @@ export class MonoPcmRingBuffer {
     this.writeFrame = 0;
     this.started = false;
     this.startDelay = 0;
+    this.idleSeconds = Infinity;
     this.lastCorrection = 0;
   }
 
@@ -74,12 +75,16 @@ export class MonoPcmRingBuffer {
 
     const buffered = this.availableFrames();
     this.maxBufferedFrames = Math.max(this.maxBufferedFrames, Math.min(this.capacityFrames, Math.ceil(buffered)));
+    // A full UDP batch already supplies the startup queue. Leave a small
+    // jitter margin instead of waiting an additional full target interval.
+    if (!this.started && buffered >= this.targetFrames) this.startDelay = Math.min(this.startDelay, 0.03);
     if (buffered > this.highWaterFrames) {
       const keepFrames = Math.min(this.targetFrames, this.capacityFrames - 2, this.writeFrame);
       const nextReadFrame = this.writeFrame - keepFrames;
       this.droppedFrames += Math.max(0, Math.floor(nextReadFrame - this.readFrame));
       this.readFrame = nextReadFrame;
       this.started = false;
+      this.startDelay = 0;
       this.overflows += 1;
     }
   }
@@ -88,7 +93,9 @@ export class MonoPcmRingBuffer {
     // Wait on the playback clock, not on the next UDP packet. No artificial
     // samples enter the queue, even if the entire burst is just one frame.
     if (this.configured && !this.started && !this.availableFrames()) {
-      this.startDelay = this.targetFrames / this.inputSampleRate;
+      // After a brief network stall the next packets may arrive together.
+      // Rebuffering on every stall compounds latency and can overflow the queue.
+      this.startDelay = this.idleSeconds < 0.2 ? 0 : this.targetFrames / this.inputSampleRate;
     }
   }
 
@@ -99,7 +106,10 @@ export class MonoPcmRingBuffer {
     if (!this.configured || !Number.isFinite(outputSampleRate) || outputSampleRate <= 0) return;
     let offset = 0;
     if (!this.started) {
-      if (!this.availableFrames()) return;
+      if (!this.availableFrames()) {
+        this.idleSeconds += outputs[0].length / outputSampleRate;
+        return;
+      }
       offset = Math.min(outputs[0].length, Math.round(this.startDelay * outputSampleRate));
       this.startDelay = Math.max(0, this.startDelay - offset / outputSampleRate);
       if (offset === outputs[0].length) return;
@@ -113,6 +123,7 @@ export class MonoPcmRingBuffer {
     for (let index = offset; index < outputs[0].length; index += 1) {
       if (this.readFrame >= this.writeFrame) {
         this.readFrame = this.writeFrame;
+        this.idleSeconds = (outputs[0].length - index) / outputSampleRate;
         this.started = false;
         this.lastCorrection = 0;
         this.underruns += 1;

@@ -465,11 +465,11 @@ All profiles require AudioWorklet and HTTPS or localhost. Low Data also requires
 
 Audio requires no server.conf or command-line settings. Old [compressed] and [audio] sections are ignored; startup does not add or modify their parameters. AAC, HLS, Ogg, and their playback fallbacks have been removed. The server requires the native module and libopus to provide all three profiles.
 
-After UDP stops, Low Data finishes the last partial frame and drains libopus delay once. No ongoing silence packets are sent. Status and heartbeat traffic continues. The AudioWorklet uses a local 100 ms startup clock, so even a shorter isolated burst plays without another UDP packet.
+After UDP stops, Low Data finishes the last partial frame and drains libopus delay once. No ongoing silence packets are sent. Status and heartbeat traffic continues. The AudioWorklet uses a local startup clock capped at 100 ms, so even a shorter isolated burst plays without another UDP packet.
 
 Local RAW relays connected directly over loopback with `?internal=1` are excluded from global user counts, per-stream listener counts, and user history. Legacy local `opus-mirror-*` client IDs receive the same treatment. Public or reverse-proxied requests are always counted, even if they use those identifiers. Relays continue receiving the original audio.
 
-One Opus encoder is shared by all listeners of a frequency and remains alive for 10 seconds after the last listener leaves. Complete 20 ms frames are encoded and sent immediately on UDP arrival; the AudioWorklet controls playback timing. The startup buffer remains 100 ms.
+One Opus encoder is shared by all listeners of a frequency and remains alive for 10 seconds after the last listener leaves. Complete 20 ms frames are encoded and sent immediately on UDP arrival; the AudioWorklet controls playback timing. A full 100 ms batch leaves at most 30 ms of startup delay. Brief stalls under 200 ms resume immediately. These limits concern the playback queue only.
 
 Normal broadcasts identical ADPCM frames to its listeners and sends no audio during UDP gaps. Each frame includes decoder state so playback can resume after silence.
 
