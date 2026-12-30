@@ -141,7 +141,10 @@ async function main() {
     assert(decoded.samples.some(value => Math.abs(value) > .1), 'Normal must contain decoded audio');
     assert(output.includes('2.0-preview'), 'Server did not report the preview version');
     assert(!output.includes('ffmpeg_start'), 'Opus playback must not spawn FFmpeg');
+    // Two full frames plus the finite tail holding libopus lookahead.
+    await new Promise(resolve => setTimeout(resolve, 350));
     const mediaBeforePause = frames.filter(frame => frame.subarray(0, 4).toString() === 'OPU2');
+    assert.equal(mediaBeforePause.length, 3);
     const idleBytes = frames.reduce((sum, frame) => sum + frame.length, 0);
     await new Promise(resolve => setTimeout(resolve, 1200));
     assert.strictEqual(frames.reduce((sum, frame) => sum + frame.length, 0), idleBytes, 'UDP inactivity must transmit zero Opus bytes');

@@ -319,7 +319,6 @@ async function main() {
     const testStream = { name: 'burst', sampleRate, channels };
     const transport = createSharedOpus({
       now: () => time,
-      setTimer: () => { throw new Error('input must not be paced with timers'); },
       createEncoder: () => ({
         encode: (frame) => { encoded.push(frame.readFloatLE(0)); return packet; },
         close: () => {},
@@ -342,14 +341,16 @@ async function main() {
     assert.strictEqual(diagnostics.encodedInputSamples, sampleRate);
     assert.strictEqual(diagnostics.unaccountedInputSamples, 0);
     assert.strictEqual(diagnostics.silenceFrames, 0);
-    // Retain an incomplete frame across a long input gap instead of losing it.
+    // Late timer: flush the old partial frame before accepting another burst.
     transport.writeInput(testStream, batch.subarray(0, frameBytes / 2));
     time += 1000;
     transport.reportDiagnostics([testStream]);
     transport.writeInput(testStream, batch.subarray(frameBytes / 2, frameBytes));
     diagnostics = transport.getDiagnostics(testStream);
-    assert.strictEqual(diagnostics.pendingInputSamples, 0);
-    assert.strictEqual(diagnostics.encodedInputSamples, sampleRate + sampleRate / 50);
+    assert.strictEqual(diagnostics.pendingInputSamples, sampleRate / 100);
+    assert.strictEqual(diagnostics.encodedInputSamples, sampleRate + sampleRate / 100);
+    assert.strictEqual(diagnostics.paddedSamples, sampleRate / 100);
+    assert.strictEqual(diagnostics.unaccountedInputSamples, 0);
     assert.strictEqual(diagnostics.unaccountedInputSamples, 0);
     assert.strictEqual(diagnostics.silenceFrames, 0);
     assert.strictEqual(diagnostics.skippedSilenceFrames, 0);
@@ -378,6 +379,64 @@ async function main() {
   }
 
   const { MonoPcmRingBuffer } = await import('../assets/audio-ring-buffer.mjs');
+  for (const rate of [8000, 16000]) {
+    for (const channels of [1, 2]) {
+      const stream = { name: 'tail', sampleRate: rate, channels };
+      const timers = new Set();
+      const sent = [];
+      const transport = createSharedOpus({
+        setTimer(fn) { timers.add(fn); return fn; },
+        clearTimer(fn) { timers.delete(fn); },
+        sendWsBinary(socket, data) { sent.push(data); return true; },
+      });
+      transport.attach(stream, client('tail'));
+      const samples = rate / 8;
+      const pcm = new Float32Array(samples * channels).fill(.2);
+      if (channels === 2) transport.writeInput(stream, Buffer.alloc(4));
+      transport.writeInput(stream, Buffer.from(pcm.buffer));
+      assert.equal(sent.length, 7, 'config and six complete packets delivered immediately');
+      assert.equal(timers.size, 1);
+      const [finish] = timers;
+      finish();
+      assert.equal(sent.length, 8, 'one final packet covers 5 ms and codec delay');
+      assert.equal(timers.size, 0, 'no continuous silence timer');
+      const stats = transport.getDiagnostics(stream);
+      assert.equal(stats.encodedInputSamples, samples);
+      assert.equal(stats.pendingInputSamples, 0);
+      assert.equal(stats.unaccountedInputSamples, 0);
+      transport.writeInput(stream, Buffer.from(pcm.buffer));
+      finish();
+      assert.equal(sent.length, 14, 'a stale callback cannot interrupt the next burst');
+      assert.equal(sent[8][16], 1);
+      transport.closeStream(stream);
+      assert.equal(timers.size, 0);
+    }
+  }
+  // Exercise the actual processor for both RAW and ADPCM, without a resume flag.
+  let Processor;
+  globalThis.sampleRate = 48000;
+  globalThis.AudioWorkletProcessor = class { port = { postMessage() {} }; };
+  globalThis.registerProcessor = (_, implementation) => { Processor = implementation; };
+  await import('../assets/audio-worklet.mjs');
+  for (const duration of [20, 40, 80, 125]) {
+    const processor = new Processor();
+    processor.handleMessage({ type: 'configure', inputSampleRate: 8000, channels: 2 });
+    for (let pass = 0; pass < 2; pass++) {
+      const frames = duration * 8;
+      const pcm = new Float32Array(frames * 2);
+      for (let i = 0; i < frames; i++) pcm[i * 2] = .5;
+      processor.handleMessage({ type: 'samples', frames, channels: 2, buffer: pcm.buffer });
+      const left = new Float32Array(128), right = new Float32Array(128);
+      let audible = 0;
+      for (let i = 0; i < 120; i++) {
+        processor.process([], [[left, right]]);
+        audible += left.filter(value => value > .4).length;
+        assert(!right.some(Boolean));
+      }
+      assert(Math.abs(audible - duration * 48) < duration * 48 * .004 + 2);
+      assert.equal(processor.ring.availableFrames(), 0);
+    }
+  }
   {
     const resumedRing = new MonoPcmRingBuffer({ inputSampleRate: 8000, channels: 1, targetLatencyMs: 100 });
     const real = new Float32Array(160).fill(0.25);

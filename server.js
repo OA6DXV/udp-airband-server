@@ -357,7 +357,7 @@ function bindUdpServer(stream, logStartup) {
 }
 
 function handleUdpMessage(stream, msg) {
-  if (msg.length === 0 || msg.length % 4 !== 0) {
+  if (msg.length === 0 || msg.length % (Float32Array.BYTES_PER_ELEMENT * stream.channels) !== 0) {
     return;
   }
 

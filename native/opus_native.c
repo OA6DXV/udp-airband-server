@@ -115,7 +115,9 @@ static napi_value create_encoder(napi_env env, napi_callback_info info) {
   }
   int error = 0;
   state->encoder = create(rate, channels, 2048 /* OPUS_APPLICATION_VOIP */, &error);
+  int lookahead = 0;
   if (!state->encoder || error != 0 || control(state->encoder, 4002 /* OPUS_SET_BITRATE */, bitrate) != 0 ||
+      control(state->encoder, 4027 /* OPUS_GET_LOOKAHEAD */, &lookahead) != 0 ||
       (channels == 2 && control(state->encoder, 4022 /* OPUS_SET_FORCE_CHANNELS */, 2) != 0)) {
     close_encoder(state);
     free(state);
@@ -123,8 +125,10 @@ static napi_value create_encoder(napi_env env, napi_callback_info info) {
   }
   state->sample_rate = rate;
   state->channels = channels;
-  napi_value result, encode_fn, close_fn;
+  napi_value result, encode_fn, close_fn, delay;
   if (napi_create_object(env, &result) != napi_ok ||
+      napi_create_int32(env, lookahead, &delay) != napi_ok ||
+      napi_set_named_property(env, result, "lookahead", delay) != napi_ok ||
       napi_create_function(env, "encode", NAPI_AUTO_LENGTH, encode_method, NULL, &encode_fn) != napi_ok ||
       napi_create_function(env, "close", NAPI_AUTO_LENGTH, close_method, NULL, &close_fn) != napi_ok ||
       napi_set_named_property(env, result, "encode", encode_fn) != napi_ok ||
