@@ -306,6 +306,7 @@ try {
   fatal(err.message);
 }
 const streamsByName = new Map(streams.map((stream) => [stream.name, stream]));
+const statusClients = new Set();
 const lastHeardStore = storage.createLastHeardStore();
 lastHeardStore.apply(streams);
 
@@ -391,9 +392,15 @@ function handleHttpRequest(req, res) {
 
   if (pathname === '/') {
     const layout = { sections: streamSections, streams };
+    const now = Date.now();
+    const initialLastHeardLabels = new Map(layout.streams.map((stream) => [
+      stream.name,
+      getLastHeard(stream, now).label,
+    ]));
     sendHtml(res, renderStreamList(layout.streams, {
       basePath: appBasePath,
       sections: layout.sections,
+      initialLastHeardLabels,
       softwareVersion: SOFTWARE_VERSION,
     }));
     return;
@@ -457,6 +464,28 @@ function attachUpgradeHandler(server) {
     const pathname = normalizePath(requestUrl.pathname);
     if (pathname === null) {
       socket.destroy();
+      return;
+    }
+    if (pathname === '/status') {
+      if (!acceptWebSocket(req, socket, crypto)) {
+        logger.warn('websocket_rejected', {
+          path: requestUrl.pathname,
+          reason: 'invalid_handshake',
+          remote: geoService.safeAddress(remoteAddress),
+        });
+        socket.destroy();
+        return;
+      }
+      statusClients.add(socket);
+      socket.on('error', (err) => {
+        logger.debug('status_client_socket_error', { error: err.message });
+        statusClients.delete(socket);
+      });
+      attachWebSocketLifecycle(socket, {
+        head,
+        onDisconnect: () => statusClients.delete(socket),
+      });
+      sendWsJson(socket, buildListStatus());
       return;
     }
     const match = pathname.match(/^\/([^/]+)\/(audio|control|adpcm|opus-live)$/);
@@ -717,8 +746,10 @@ async function startWebServers() {
 
   setInterval(() => userHistory.record(clientLifecycleLog.activeCount()), 60 * 1000);
   setInterval(broadcastStreamStats, 250);
-  const opusSilenceInterval = setInterval(() => compressed.writeOpusRealtimeSilence(streams), OPUS_FRAME_MS);
-  if (typeof opusSilenceInterval.unref === 'function') opusSilenceInterval.unref();
+  const listStatusInterval = setInterval(broadcastListStatus, 1000);
+  if (typeof listStatusInterval.unref === 'function') listStatusInterval.unref();
+  const opusDiagnosticsInterval = setInterval(() => compressed.reportOpusDiagnostics(streams), 10000);
+  if (typeof opusDiagnosticsInterval.unref === 'function') opusDiagnosticsInterval.unref();
 }
 
 let streamUpdateQueue = Promise.resolve();
@@ -912,6 +943,10 @@ function notifyStructuralStreamChanges(previousStreams, candidateStreams) {
   const candidateByName = new Map(candidateStreams.map((stream) => [stream.name, stream]));
   const catalog = candidateStreams.map(publicStreamState);
 
+  for (const socket of statusClients) {
+    if (!socket.destroyed) sendWsJson(socket, { type: 'streamCatalogChanged', streams: catalog });
+  }
+
   for (const stream of previousStreams) {
     const candidate = candidateByName.get(stream.name);
     const unavailable = !candidate || !hasSameStreamTransport(stream, candidate);
@@ -1022,7 +1057,7 @@ function streamConfig(stream) {
     adpcmFrameMs: ADPCM_FRAME_MS,
     opusRealtimeAvailable: compressed.isRealtimeStreamSupported(stream),
     opusRealtimeInputSampleRate: stream.sampleRate <= 8000 ? 8000 : 16000,
-    opusRealtimeBitrate: stream.sampleRate <= 8000 ? OPUS_BITRATE_8K : OPUS_BITRATE_16K,
+    opusRealtimeBitrate: `${parseInt(stream.sampleRate <= 8000 ? OPUS_BITRATE_8K : OPUS_BITRATE_16K, 10) * stream.channels}k`,
     opusRealtimeFrameMs: OPUS_FRAME_MS,
     opusWorkletTargetLatencyMs: WORKLET_TARGET_LATENCY_MS,
     tlsEnabled,
@@ -1063,6 +1098,38 @@ function broadcastStreamStats() {
         serverInstanceId,
       });
     }
+  }
+}
+
+function buildListStatus(now = Date.now()) {
+  const streamStates = streams.map((stream) => {
+    const lastHeard = getLastHeard(stream, now);
+    return {
+      ...publicStreamState(stream),
+      lastHeardAt: lastHeard.at,
+      lastHeardLabel: lastHeard.label,
+      secondsSinceLastHeard: lastHeard.secondsSince,
+      hasUdp: stream.packetCount > 0,
+      activeListeners: getActiveListeners(stream).length,
+    };
+  });
+  return {
+    type: 'listStatus',
+    streams: streamStates,
+    activeUsers: Math.max(0, ...streamStates.map((stream) => stream.activeListeners)),
+  };
+}
+
+function broadcastListStatus() {
+  if (!statusClients.size) return;
+  const status = buildListStatus();
+  for (const socket of statusClients) {
+    if (socket.destroyed || socket.writableLength > MAX_SOCKET_BUFFER_BYTES) {
+      socket.destroy();
+      statusClients.delete(socket);
+      continue;
+    }
+    sendWsJson(socket, status);
   }
 }
 

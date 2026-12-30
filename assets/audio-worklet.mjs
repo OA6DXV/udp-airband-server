@@ -34,6 +34,7 @@ class OpusPcmProcessor extends AudioWorkletProcessor {
       if (message.buffer.byteLength !== message.frames * channels * Float32Array.BYTES_PER_ELEMENT) {
         throw new RangeError('sample buffer length is invalid');
       }
+      if (message.resume === true) this.ring.resumeAfterIdle();
       this.ring.appendInterleaved(new Float32Array(message.buffer), message.frames, channels);
     } catch (error) {
       this.invalidMessages += 1;
@@ -46,9 +47,8 @@ class OpusPcmProcessor extends AudioWorkletProcessor {
     const output = outputChannels[0];
     if (!output) return true;
     const wasStarted = Boolean(this.ring && this.ring.started);
-    if (this.ring) this.ring.render(output, sampleRate);
-    else output.fill(0);
-    for (let channel = 1; channel < outputChannels.length; channel += 1) outputChannels[channel].set(output);
+    if (this.ring) this.ring.render(outputChannels, sampleRate);
+    else for (const plane of outputChannels) plane.fill(0);
 
     if (this.ring && wasStarted !== this.ring.started) this.postDiagnostics(this.ring.started ? 'started' : 'underrun');
     this.framesUntilTelemetry -= output.length;

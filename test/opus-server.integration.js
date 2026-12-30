@@ -116,6 +116,8 @@ async function main() {
     for (const field of ['compressedCodec', 'compressedEnabled', 'aacAvailable', 'hlsAvailable']) {
       assert(!(field in configMessage), 'obsolete capability fields must be removed: ' + field);
     }
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert(frames.every(frame => frame.subarray(0, 4).toString() === 'OPC1'), 'an idle listener must receive no Opus media');
     udp = dgram.createSocket('udp4');
     const pcm = Buffer.alloc(320 * 4);
     for (let sample = 0; sample < 320; sample += 1) {
@@ -123,11 +125,11 @@ async function main() {
     }
     await new Promise((resolve, reject) => udp.send(pcm, udpPort, '127.0.0.1', (error) => error ? reject(error) : resolve()));
     const deadline = Date.now() + 3000;
-    while (Date.now() < deadline && (!mirrorFrames.length || !raw.length || !normal.length || !secondNormal.length || !frames.some((frame) => frame.subarray(0, 4).toString() === 'OPU1' && frame.length > 18))) {
+    while (Date.now() < deadline && (!mirrorFrames.length || !raw.length || !normal.length || !secondNormal.length || !frames.some((frame) => frame.subarray(0, 4).toString() === 'OPU2' && frame.length > 18))) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert(frames.some((frame) => frame.subarray(0, 4).toString() === 'OPC1'), 'Opus config frame was not delivered');
-    assert(frames.some((frame) => frame.subarray(0, 4).toString() === 'OPU1' && frame.length > 18), 'UDP input was not encoded to Opus');
+    assert(frames.some((frame) => frame.subarray(0, 4).toString() === 'OPU2' && frame.length > 18), 'UDP input was not encoded to Opus');
     assert.deepStrictEqual(raw[0], pcm, 'RAW must deliver the original UDP payload');
     assert.deepStrictEqual(mirrorFrames[0], pcm, 'internal mirrors must still receive unchanged real stream audio');
     assert(!/client_connected client=opus-mirror-test/.test(output), 'internal mirrors must not inflate the global user count');
@@ -139,6 +141,20 @@ async function main() {
     assert(decoded.samples.some(value => Math.abs(value) > .1), 'Normal must contain decoded audio');
     assert(output.includes('2.0-preview'), 'Server did not report the preview version');
     assert(!output.includes('ffmpeg_start'), 'Opus playback must not spawn FFmpeg');
+    const mediaBeforePause = frames.filter(frame => frame.subarray(0, 4).toString() === 'OPU2');
+    const idleBytes = frames.reduce((sum, frame) => sum + frame.length, 0);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.strictEqual(frames.reduce((sum, frame) => sum + frame.length, 0), idleBytes, 'UDP inactivity must transmit zero Opus bytes');
+    await new Promise((resolve, reject) => udp.send(pcm.subarray(0, 160 * 4), udpPort, '127.0.0.1', error => error ? reject(error) : resolve()));
+    const resumeDeadline = Date.now() + 1000;
+    while (Date.now() < resumeDeadline && frames.filter(frame => frame.subarray(0, 4).toString() === 'OPU2').length === mediaBeforePause.length) await new Promise(resolve => setTimeout(resolve, 10));
+    const { parseOpusTransportFrame } = await import('../assets/opus-webcodecs.mjs');
+    const resumed = parseOpusTransportFrame(frames.at(-1));
+    const previous = parseOpusTransportFrame(mediaBeforePause.at(-1));
+    assert.strictEqual(resumed.sequence, previous.sequence + 1, 'a pause must not consume sequence numbers');
+    assert.strictEqual(resumed.resume, true);
+    assert(resumed.timestampUs - previous.timestampUs > 1000000, 'media time must retain the actual UDP pause');
+    console.log('Local UDP pause/resume: zero audio bytes during 1.2 s idle; single 20 ms packet resumes without source-frame loss');
     for (const socket of sockets) if (socket !== mirror && socket.readyState === WebSocket.OPEN) socket.close();
     const closeDeadline = Date.now() + 5000;
     while (Date.now() < closeDeadline && !/client_disconnected[^\n]*activeClients=0/.test(output)) {

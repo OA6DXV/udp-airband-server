@@ -38,6 +38,7 @@ const translations = {
     mode: 'Mode', audio: 'Audio', startAudio: 'Start', mute: 'Mute', unmute: 'Unmute', compressed: 'Normal',
     uncompressed: 'RAW', streamName: 'Stream', level: 'Level', never: 'never', now: 'Now',
     realTimeMode: 'RAW', compatibleMode: 'Low Data', accept: 'Accept',
+    switchMode: 'Change audio mode',
     globalModeTitle: 'Change mode for all streams:',
     welcomeTitle: 'Welcome to multistream mode',
     welcomeBody: 'Normal is used by default. You can change the audio mode for all streams using the global buttons, or choose it independently for each stream. Press Start Audio to begin playback.',
@@ -55,6 +56,7 @@ const translations = {
     mode: 'Modo', audio: 'Audio', startAudio: 'Iniciar', mute: 'Silenciar', unmute: 'Activar', compressed: 'Normal',
     uncompressed: 'RAW', streamName: 'Stream', level: 'Nivel', never: 'nunca', now: 'Ahora',
     realTimeMode: 'RAW', compatibleMode: 'Internet lento', accept: 'Aceptar',
+    switchMode: 'Cambiar modo de audio',
     globalModeTitle: 'Cambiar modo a todos los streams:',
     welcomeTitle: 'Bienvenido al modo multistream',
     welcomeBody: 'Por defecto se utilizará Normal. Puedes cambiar el modo de audio con los botones globales o configurarlo de forma independiente para cada stream. Pulsa Iniciar audio para comenzar la reproducción.',
@@ -105,6 +107,15 @@ document.addEventListener('click', (event) => {
     languageMenu.hidden = true;
     languageToggle.setAttribute('aria-expanded', 'false');
   }
+  players.forEach((player) => {
+    if (player.modeMenu && !player.modeMenu.hidden && !player.modeMeter.contains(event.target)) {
+      player.closeModeMenu();
+    }
+  });
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') players.forEach((player) => player.closeModeMenu());
 });
 
 statusEl.addEventListener('click', () => {
@@ -170,7 +181,15 @@ function renderPlayers() {
       <section class="meters multi-meters">
         <div class="meter stream-name-meter"><span data-i18n="streamName">Stream</span><strong data-role="name"></strong></div>
         <div class="meter"><span data-i18n="lastHeard">Last Heard</span><strong data-role="last">never</strong></div>
-        <div class="meter"><span data-i18n="mode">Mode</span><button class="mode-button" data-role="mode" type="button">Normal</button></div>
+        <div class="meter mode-meter" data-role="mode-meter">
+          <span data-i18n="mode">Mode</span>
+          <button class="mode-button" data-role="mode" type="button" aria-haspopup="true" aria-expanded="false">Normal</button>
+          <div class="mode-menu" data-role="mode-menu" hidden>
+            <button class="mode-option" type="button" data-mode-option="raw">RAW</button>
+            <button class="mode-option" type="button" data-mode-option="adpcm">Normal</button>
+            <button class="mode-option opus-live-option" type="button" data-mode-option="opus">Low Data</button>
+          </div>
+        </div>
         <div class="meter"><span data-i18n="audio">Audio</span><button data-role="start" type="button">Start</button></div>
       </section>
       <div class="compact-stream-header">
@@ -473,7 +492,10 @@ class MultiStreamPlayer {
     this.compactToggle = card.querySelector('[data-role="compact-toggle"]');
     this.compactNameEl = card.querySelector('[data-role="compact-name"]');
     this.lastEl = card.querySelector('[data-role="last"]');
+    this.modeMeter = card.querySelector('[data-role="mode-meter"]');
     this.modeButton = card.querySelector('[data-role="mode"]');
+    this.modeMenu = card.querySelector('[data-role="mode-menu"]');
+    this.modeOptions = Array.from(this.modeMenu.querySelectorAll('[data-mode-option]'));
     this.startButton = card.querySelector('[data-role="start"]');
     this.gainInput = card.querySelector('[data-role="gain"]');
     this.gainValue = card.querySelector('[data-role="gain-value"]');
@@ -486,10 +508,20 @@ class MultiStreamPlayer {
       this.compactToggle.setAttribute('aria-expanded', String(this.card.classList.contains('expanded')));
     });
     this.modeButton.addEventListener('click', () => {
-      const modes = ['raw', 'adpcm', 'opus'];
-      this.mode = modes[(modes.indexOf(this.mode) + 1) % modes.length];
-      if (multiPlaybackRequested && !this.paused && !globalPaused) this.startAudio().catch((error) => this.handlePlaybackError(error));
-      this.updateLabels();
+      const open = this.modeMenu.hidden;
+      this.modeMenu.hidden = !open;
+      this.modeButton.setAttribute('aria-expanded', String(open));
+    });
+    this.modeOptions.forEach((option) => {
+      option.addEventListener('click', () => {
+        const nextMode = option.dataset.modeOption;
+        if (!['raw', 'adpcm', 'opus'].includes(nextMode)) return;
+        this.closeModeMenu();
+        if (this.mode === nextMode) return;
+        this.mode = nextMode;
+        if (multiPlaybackRequested && !this.paused && !globalPaused) this.startAudio().catch((error) => this.handlePlaybackError(error));
+        this.updateLabels();
+      });
     });
     this.startButton.addEventListener('click', async () => {
       if (!this.started) {
@@ -516,6 +548,12 @@ class MultiStreamPlayer {
     this.gainInput.addEventListener('mouseleave', () => this.hideGainValueLater());
     this.updateLabels();
     this.updateCardModeState();
+  }
+
+  closeModeMenu() {
+    if (!this.modeMenu) return;
+    this.modeMenu.hidden = true;
+    this.modeButton.setAttribute('aria-expanded', 'false');
   }
 
   showGainValue() {
@@ -603,7 +641,7 @@ class MultiStreamPlayer {
         this.gainNode.connect(context.destination);
       }
       this.worklet = new AudioWorkletNode(context, 'opus-pcm', {
-        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1],
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
       });
       this.worklet.port.onmessage = ({ data }) => {
         if (generation !== this.socketGeneration) return;
@@ -621,8 +659,8 @@ class MultiStreamPlayer {
       this.paused = false;
       if (module) {
         this.decoder = new module.OpusWebCodecsDecoder({
-          onPcm: (samples, frames, rate, channels) => {
-            if (generation === this.socketGeneration) this.deliverPcm(samples, frames, rate, channels);
+          onPcm: (samples, frames, rate, channels, timing) => {
+            if (generation === this.socketGeneration) this.deliverPcm(samples, frames, rate, channels, timing);
           },
           onError: (error) => {
             if (generation === this.socketGeneration) this.handlePlaybackError(error);
@@ -675,7 +713,7 @@ class MultiStreamPlayer {
     try { await this.startAudio(); } catch { /* The error is shown on this stream's controls. */ }
   }
 
-  deliverPcm(samples, frames, rate, channels) {
+  deliverPcm(samples, frames, rate, channels, timing = {}) {
     if (!this.worklet || !this.started || this.paused) return;
     const targetLatencyMs = Number(this.config.opusWorkletTargetLatencyMs) || 100;
     const highWaterMs = Math.max(targetLatencyMs + 40, targetLatencyMs * 3.2);
@@ -689,7 +727,7 @@ class MultiStreamPlayer {
     }
     this.peak = Math.max(this.peak * 0.55, peakOf(samples));
     this.lastAudioAt = Date.now();
-    this.worklet.port.postMessage({ type: 'samples', buffer: samples.buffer, frames, channels }, [samples.buffer]);
+    this.worklet.port.postMessage({ type: 'samples', buffer: samples.buffer, frames, channels, resume: timing.resume === true }, [samples.buffer]);
     this.deliveredFrames += frames;
   }
 
@@ -761,6 +799,14 @@ class MultiStreamPlayer {
     this.lastEl.textContent = localizeLastHeard(this.lastHeardLabel);
     this.updateCompactLabel();
     this.modeButton.textContent = this.mode === 'opus' ? t('compatibleMode') : this.mode === 'adpcm' ? t('compressed') : t('realTimeMode');
+    this.modeButton.title = t('switchMode');
+    this.modeButton.classList.toggle('opus-live-mode', this.mode === 'opus');
+    this.modeOptions.forEach((option) => {
+      const mode = option.dataset.modeOption;
+      option.textContent = mode === 'opus' ? t('compatibleMode') : mode === 'adpcm' ? t('compressed') : t('realTimeMode');
+      option.classList.toggle('active', mode === this.mode);
+      option.classList.toggle('opus-live-option', mode === 'opus');
+    });
     this.startButton.textContent = this.started ? (this.muted ? t('unmute') : t('mute')) : t('startAudio');
     this.startButton.classList.toggle('audio-start-prompt', !this.started);
     this.startButton.title = this.playbackError;

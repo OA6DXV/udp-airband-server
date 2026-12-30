@@ -94,8 +94,8 @@ static napi_value create_encoder(napi_env env, napi_callback_info info) {
   if (napi_get_value_int32(env, argv[0], &rate) != napi_ok ||
       napi_get_value_int32(env, argv[1], &channels) != napi_ok ||
       napi_get_value_int32(env, argv[2], &bitrate) != napi_ok ||
-      (rate != 8000 && rate != 16000) || channels != 1 || bitrate < 6000 || bitrate > 128000) {
-    return throw_error(env, "Opus requires mono, 8000 or 16000 Hz, and bitrate 6000-128000 bps");
+      (rate != 8000 && rate != 16000) || (channels != 1 && channels != 2) || bitrate < 6000 || bitrate > 128000) {
+    return throw_error(env, "Opus requires one or two channels, 8000 or 16000 Hz, and bitrate 6000-128000 bps");
   }
   NativeEncoder *state = (NativeEncoder *)calloc(1, sizeof(NativeEncoder));
   if (!state) return throw_error(env, "Could not allocate Opus encoder");
@@ -115,7 +115,8 @@ static napi_value create_encoder(napi_env env, napi_callback_info info) {
   }
   int error = 0;
   state->encoder = create(rate, channels, 2048 /* OPUS_APPLICATION_VOIP */, &error);
-  if (!state->encoder || error != 0 || control(state->encoder, 4002 /* OPUS_SET_BITRATE */, bitrate) != 0) {
+  if (!state->encoder || error != 0 || control(state->encoder, 4002 /* OPUS_SET_BITRATE */, bitrate) != 0 ||
+      (channels == 2 && control(state->encoder, 4022 /* OPUS_SET_FORCE_CHANNELS */, 2) != 0)) {
     close_encoder(state);
     free(state);
     return throw_error(env, "Could not configure libopus encoder");

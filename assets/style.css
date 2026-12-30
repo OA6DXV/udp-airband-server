@@ -394,10 +394,6 @@ button.audio-muted {
   margin-top: 2px;
 }
 
-.mode-button.opus-live-mode {
-  border-color: var(--wave);
-}
-
 .mode-meter {
   position: relative;
 }
@@ -439,20 +435,9 @@ button.audio-muted {
   border-color: var(--accent);
 }
 
-.mode-option.opus-live-option:hover,
-.mode-option.opus-live-option:focus-visible {
-  border-color: var(--wave);
-}
-
 .mode-option.active {
   background: var(--accent);
   color: #06100b;
-}
-
-.mode-option.opus-live-option.active {
-  border-color: var(--wave);
-  background: var(--wave);
-  color: #160500;
 }
 
 .mode-option:disabled {
@@ -591,7 +576,8 @@ canvas {
 .multi-mode-button:active,
 .multi-mode-button:focus-visible {
   border-color: var(--wave);
-  background: transparent;
+  background: var(--wave);
+  color: #160500;
 }
 
 .multi-stream-card {

@@ -25,7 +25,7 @@ async function main() {
   const prefixedList = renderStreamList(testStreams, { basePath: '/opus/' });
   assert(prefixedList.includes('<base href="/opus/">'));
   assert(prefixedList.includes('href="/opus/cuz-twr"'));
-  assert(prefixedList.includes("location.host + '/opus/' + encodeURIComponent(streamName)"));
+  assert(prefixedList.includes("location.host + '/opus/status'"));
   const prefixedMulti = renderMultiStreamPage(testStreams, { basePath: '/opus/' });
   assert(prefixedMulti.includes('<script src="assets/multi.js"></script>'));
   assert(prefixedMulti.includes('href="assets/style.css"'));
@@ -47,6 +47,24 @@ async function main() {
     data: packet,
   });
   const decoderModule = await import('../assets/opus-webcodecs.mjs');
+  for (const sampleRate of [8000, 16000]) {
+    const stereoHead = makeOpusHead(sampleRate);
+    stereoHead[9] = 2;
+    const stereoConfig = decoderModule.parseOpusTransportFrame(encodeOpusConfigFrame({
+      inputSampleRate: sampleRate, channels: 2, frameDurationMs: 20, description: stereoHead,
+    }));
+    assert.strictEqual(stereoConfig.channels, 2);
+    const encoder = opusNative.createEncoder(sampleRate, 2, sampleRate === 8000 ? 40000 : 64000);
+    try {
+      const input = Buffer.alloc(sampleRate / 50 * 2 * 4);
+      for (let frame = 0; frame < sampleRate / 50; frame++) {
+        input.writeFloatLE(0.4 * Math.sin(frame * Math.PI * 2 * 440 / sampleRate), frame * 8);
+        input.writeFloatLE(0.4 * Math.sin(frame * Math.PI * 2 * 880 / sampleRate), frame * 8 + 4);
+      }
+      const packet = encoder.encode(input);
+      assert(packet[0] & 0x04, 'native Opus packet must advertise stereo, never automatic mono');
+    } finally { encoder.close(); }
+  }
   const parsedConfig = decoderModule.parseOpusTransportFrame(configFrame);
   assert.strictEqual(parsedConfig.type, 'config');
   assert.strictEqual(parsedConfig.inputSampleRate, 8000);
@@ -103,7 +121,30 @@ async function main() {
   assert.strictEqual(pcm[0][0][0], 0.25);
   assert.strictEqual(decoder.diagnostics().decodedSamples, 960);
   assert.strictEqual(decoder.diagnostics().droppedPackets, 0);
+  await decoder.push(encodeOpusPacketFrame({ sequence: 8, timestampUs: 60000000, resume: true, data: packet }));
+  assert.strictEqual(pcm.length, 2, 'an intentional minute-long pause must not allocate or replay that silence');
+  assert.strictEqual(pcm[1][4].resume, true);
+  assert.strictEqual(decoder.diagnostics().missingPackets, 0, 'idle time is not packet loss');
   decoder.close();
+
+  class RebasingAudioDecoder extends FakeAudioDecoder {
+    decode() {
+      this.output(new FakeAudioData(this.outputClock || 0));
+      this.outputClock = (this.outputClock || 0) + 20000;
+    }
+  }
+  const rebasedOutput = [];
+  const rebasedDecoder = new decoderModule.OpusWebCodecsDecoder({
+    AudioDecoderCtor: RebasingAudioDecoder, EncodedAudioChunkCtor: FakeEncodedAudioChunk,
+    onPcm: (...args) => rebasedOutput.push(args),
+  });
+  await rebasedDecoder.push(configFrame);
+  await rebasedDecoder.push(encodeOpusPacketFrame({ sequence: 0, timestampUs: 1000000, resume: true, data: packet }));
+  await rebasedDecoder.push(encodeOpusPacketFrame({ sequence: 1, timestampUs: 60000000, resume: true, data: packet }));
+  assert(rebasedOutput.every(args => args[4].resume), 'resume markers must survive WebCodecs timestamp rebasing');
+  assert.strictEqual(rebasedOutput.length, 2);
+  assert.strictEqual(rebasedDecoder.diagnostics().concealedSamples, 0);
+  rebasedDecoder.close();
 
   // Configuration can be asynchronous. Any bounded-queue loss must be visible,
   // even when the incoming wire sequence has no missing packets.
@@ -256,7 +297,7 @@ async function main() {
         timer.callback();
       }
       // Check silence first, including at the instant the next batch arrives.
-      if (time > 1000 && time % 20 === 0) transport.writeSilence([testStream]);
+      if (time > 1000 && time % 20 === 0) transport.reportDiagnostics([testStream]);
       if (time % 100 === 0) transport.writeInput(testStream, input);
     }
     assert.strictEqual(pending.length, 0, 'only the browser should pace media playback');
@@ -265,8 +306,8 @@ async function main() {
     assert(encoded.every((value) => value === 0.25), 'silence must not interrupt real audio');
     assert.strictEqual(transport.getDiagnostics(testStream).unaccountedInputSamples, 0);
     time = 11140;
-    transport.writeSilence([testStream]);
-    assert.strictEqual(encoded.at(-1), 0, 'silence must resume when UDP really stops');
+    transport.reportDiagnostics([testStream]);
+    assert.strictEqual(encoded.length, 500, 'UDP inactivity must not generate any audio');
     transport.closeStream(testStream);
   }
 
@@ -304,19 +345,18 @@ async function main() {
     // Retain an incomplete frame across a long input gap instead of losing it.
     transport.writeInput(testStream, batch.subarray(0, frameBytes / 2));
     time += 1000;
-    transport.writeSilence([testStream]);
+    transport.reportDiagnostics([testStream]);
     transport.writeInput(testStream, batch.subarray(frameBytes / 2, frameBytes));
     diagnostics = transport.getDiagnostics(testStream);
     assert.strictEqual(diagnostics.pendingInputSamples, 0);
     assert.strictEqual(diagnostics.encodedInputSamples, sampleRate + sampleRate / 50);
     assert.strictEqual(diagnostics.unaccountedInputSamples, 0);
-    assert.strictEqual(diagnostics.silenceFrames, 2);
-    assert(diagnostics.skippedSilenceFrames > 0, 'a long stall must not create a backlog of synthetic silence');
+    assert.strictEqual(diagnostics.silenceFrames, 0);
+    assert.strictEqual(diagnostics.skippedSilenceFrames, 0);
     transport.closeStream(testStream);
   }
 
-  // Alternating 19/21 ms timer intervals must still generate 50 silence
-  // frames per second, so the browser remains primed between transmissions.
+  // Idle listeners receive configuration only, regardless of diagnostics ticks.
   {
     let time = 1000;
     let encodes = 0;
@@ -327,17 +367,31 @@ async function main() {
       sendWsBinary: () => true,
     });
     transport.attach(testStream, client('silent'));
-    transport.writeSilence([testStream]);
+    transport.reportDiagnostics([testStream]);
     for (let tick = 1; tick <= 500; tick += 1) {
       time = 1000 + tick * 20 + tick % 2;
-      transport.writeSilence([testStream]);
+      transport.reportDiagnostics([testStream]);
     }
-    assert.strictEqual(encodes, 501, 'timer rounding must not slow down silence delivery');
+    assert.strictEqual(encodes, 0, 'UDP silence must consume no encoder work');
     assert.strictEqual(transport.getDiagnostics(testStream).skippedSilenceFrames, 0);
     transport.closeStream(testStream);
   }
 
   const { MonoPcmRingBuffer } = await import('../assets/audio-ring-buffer.mjs');
+  {
+    const resumedRing = new MonoPcmRingBuffer({ inputSampleRate: 8000, channels: 1, targetLatencyMs: 100 });
+    const real = new Float32Array(160).fill(0.25);
+    for (let burst = 0; burst < 2; burst += 1) {
+      resumedRing.resumeAfterIdle();
+      resumedRing.appendInterleaved(real, 160);
+      const output = new Float32Array(1200);
+      resumedRing.render(output, 8000);
+      const firstAudio = output.findIndex((value) => value > 0.01);
+      assert(firstAudio >= 795 && firstAudio <= 805, 'resume latency must remain at the existing 100 ms queue target');
+      assert(output.filter((value) => value > 0.01).length >= 158, 'even a single 20 ms transmission must be played in full');
+      assert.strictEqual(resumedRing.started, false);
+    }
+  }
   const ring = new MonoPcmRingBuffer({ inputSampleRate: 8000, channels: 2, targetLatencyMs: 20, highWaterMs: 100 });
   const stereo = new Float32Array(160 * 2);
   for (let index = 0; index < stereo.length; index += 2) {
@@ -346,13 +400,14 @@ async function main() {
   }
   ring.appendInterleaved(stereo, 160, 2);
   assert.strictEqual(ring.availableFrames(), 160, 'ring buffer must count frames rather than individual channel samples');
-  const output = new Float32Array(128);
+  const output = [new Float32Array(128), new Float32Array(128)];
   ring.render(output, 48000);
   const firstReadFrame = ring.readFrame;
   ring.render(output, 48000);
   assert(ring.readFrame > firstReadFrame, 'resampler phase must persist across process blocks');
   assert(Math.abs(ring.lastCorrection) <= 0.004, 'drift correction must remain bounded');
-  assert(output.every((sample) => Math.abs(sample) < 0.00001), 'stereo downmix must preserve channel alignment');
+  assert(output[0].every((sample) => sample === 0.5), 'left channel must remain independent');
+  assert(output[1].every((sample) => sample === -0.5), 'right channel must remain independent');
   assert.strictEqual(ring.diagnostics().receivedFrames, 160);
   assert.strictEqual(ring.diagnostics().renderedFrames, 256);
   assert(ring.diagnostics().consumedFrames > 0);

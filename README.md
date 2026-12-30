@@ -456,11 +456,13 @@ Single-stream and multistream players offer three permanent profiles:
 | --- | --- | --- |
 | RAW | Original float32 PCM | UDP input sample rate and channel count |
 | Normal (default) | IMA ADPCM | Frames up to 40 ms; audio sent only when UDP arrives |
-| Low Data | Mono Opus encoded directly with libopus | 20 ms; 20 kb/s at 8 kHz and 32 kb/s at 16 kHz |
+| Low Data | Mono/stereo Opus encoded directly with libopus | 20 ms; 20 kb/s at 8 kHz and 32 kb/s at 16 kHz per channel |
 
 All profiles require AudioWorklet and HTTPS or localhost. Low Data also requires compatible WebCodecs Opus decoding. Missing browser support is reported without automatically switching codecs. Volume and mute controls are local, with the same interface for every profile.
 
 Audio requires no server.conf or command-line settings. Old [compressed] and [audio] sections are ignored; startup does not add or modify their parameters. AAC, HLS, Ogg, and their playback fallbacks have been removed. The server requires the native module and libopus to provide all three profiles.
+
+Low Data sends Opus audio only while UDP input arrives. With RTLSDR-Airband `continuous = false`, UDP pauses generate no synthetic audio packets. The AudioWorklet produces silence locally and restores its normal 100 ms queue when audio resumes. Packet sequence numbers and media timestamps are independent, so intentional pauses do not count as packet loss. WebSocket heartbeats and UI status updates still use some bandwidth during pauses.
 
 Local RAW relays connected directly over loopback with `?internal=1` are excluded from global user counts, per-stream listener counts, and user history. Legacy local `opus-mirror-*` client IDs receive the same treatment. Public or reverse-proxied requests are always counted, even if they use those identifiers. Relays continue receiving the original audio.
 

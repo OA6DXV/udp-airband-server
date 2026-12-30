@@ -41,7 +41,7 @@ export class MonoPcmRingBuffer {
     this.highWaterFrames = Math.max(this.targetFrames + 2, Math.round(inputSampleRate * highWaterMs / 1000));
     this.capacityFrames = Math.max(this.highWaterFrames + 2, Math.round(inputSampleRate * capacitySeconds));
     this.maxDrift = maxDrift;
-    this.buffer = new Float32Array(this.capacityFrames);
+    this.buffer = new Float32Array(this.capacityFrames * channels);
     this.configured = true;
     this.reset();
   }
@@ -63,9 +63,10 @@ export class MonoPcmRingBuffer {
     }
 
     for (let frame = 0; frame < frames; frame += 1) {
-      let mono = samples[frame * channels];
-      if (channels === 2) mono = (mono + samples[frame * channels + 1]) * 0.5;
-      this.buffer[this.writeFrame % this.capacityFrames] = Number.isFinite(mono) ? clamp(mono, -1, 1) : 0;
+      for (let channel = 0; channel < channels; channel += 1) {
+        const value = samples[frame * channels + channel];
+        this.buffer[(this.writeFrame % this.capacityFrames) * channels + channel] = Number.isFinite(value) ? clamp(value, -1, 1) : 0;
+      }
       this.writeFrame += 1;
     }
     this.receivedFrames += frames;
@@ -82,8 +83,18 @@ export class MonoPcmRingBuffer {
     }
   }
 
+  resumeAfterIdle() {
+    if (!this.configured || this.started) return;
+    // Restore only the normal queue target with local zeros, never the entire
+    // elapsed pause. Real samples retain their usual latency and are not dropped.
+    const missing = Math.max(0, this.targetFrames - Math.floor(this.availableFrames()));
+    if (missing > 0) this.appendInterleaved(new Float32Array(missing * this.inputChannels), missing, this.inputChannels);
+  }
+
   render(output, outputSampleRate) {
-    output.fill(0);
+    const outputs = Array.isArray(output) ? output : [output];
+    for (const plane of outputs) plane.fill(0);
+    if (!outputs.length) return;
     if (!this.configured || !Number.isFinite(outputSampleRate) || outputSampleRate <= 0) return;
     if (!this.started) {
       if (this.availableFrames() < this.targetFrames) return;
@@ -94,7 +105,7 @@ export class MonoPcmRingBuffer {
     const errorRatio = (buffered - this.targetFrames) / Math.max(1, this.targetFrames);
     this.lastCorrection = clamp(errorRatio * 0.0015, -this.maxDrift, this.maxDrift);
     const step = this.inputSampleRate / outputSampleRate * (1 + this.lastCorrection);
-    for (let index = 0; index < output.length; index += 1) {
+    for (let index = 0; index < outputs[0].length; index += 1) {
       if (this.writeFrame - this.readFrame < 2) {
         this.underrunDroppedFrames += Math.max(0, this.writeFrame - this.readFrame);
         this.readFrame = this.writeFrame;
@@ -105,9 +116,13 @@ export class MonoPcmRingBuffer {
       }
       const baseFrame = Math.floor(this.readFrame);
       const fraction = this.readFrame - baseFrame;
-      const first = this.buffer[baseFrame % this.capacityFrames];
-      const second = this.buffer[(baseFrame + 1) % this.capacityFrames];
-      output[index] = first + (second - first) * fraction;
+      for (let channel = 0; channel < outputs.length; channel += 1) {
+        const sourceChannel = this.inputChannels === 1 ? 0 : channel;
+        if (sourceChannel >= this.inputChannels) continue;
+        const first = this.buffer[(baseFrame % this.capacityFrames) * this.inputChannels + sourceChannel];
+        const second = this.buffer[((baseFrame + 1) % this.capacityFrames) * this.inputChannels + sourceChannel];
+        outputs[channel][index] = first + (second - first) * fraction;
+      }
       this.readFrame += step;
       this.consumedFrames += step;
       this.renderedFrames += 1;

@@ -16,7 +16,7 @@ export function parseOpusTransportFrame(input) {
     const frameDurationMs = view.getUint16(9, true);
     const descriptionLength = view.getUint16(11, true);
     if (![8000, 16000].includes(inputSampleRate)) throw new RangeError('Opus input sample rate is not supported');
-    if (channels !== 1) throw new RangeError('Realtime Opus must be mono');
+    if (![1, 2].includes(channels)) throw new RangeError('Realtime Opus requires one or two channels');
     if (frameDurationMs !== 20) throw new RangeError('Realtime Opus frame duration must be 20 ms');
     if (descriptionLength < 19 || bytes.length !== 13 + descriptionLength) {
       throw new RangeError('Opus identification header length is invalid');
@@ -31,14 +31,19 @@ export function parseOpusTransportFrame(input) {
     return { type: 'config', inputSampleRate, channels, frameDurationMs, description };
   }
 
-  if (magic === PACKET_MAGIC) {
-    if (bytes.length <= 8) throw new RangeError('Opus packet frame has no packet data');
+  if (magic === PACKET_MAGIC || magic === 'OPU2') {
+    const timed = magic === 'OPU2';
+    const headerBytes = timed ? 17 : 8;
+    if (bytes.length <= headerBytes) throw new RangeError('Opus packet frame has no packet data');
+    const timestampUs = timed ? view.getFloat64(8, true) : view.getUint32(4, true) * 20000;
+    if (!Number.isSafeInteger(timestampUs) || timestampUs < 0 || (timed && bytes[16] > 1)) throw new RangeError('Opus timing metadata is invalid');
     return {
       type: 'packet',
       sequence: view.getUint32(4, true),
-      timestampUs: view.getUint32(4, true) * 20000,
+      timestampUs,
+      resume: timed && bytes[16] === 1,
       durationUs: 20000,
-      data: bytes.slice(8),
+      data: bytes.slice(headerBytes),
     };
   }
   throw new TypeError('Unknown Opus transport frame');
@@ -71,6 +76,7 @@ export class OpusWebCodecsDecoder {
     this.generation = 0;
     this.lastSequence = null;
     this.expectedTimestampUs = null;
+    this.pendingOutputTiming = [];
     this.closed = false;
     this.resetDiagnostics();
   }
@@ -129,7 +135,7 @@ export class OpusWebCodecsDecoder {
     const decoderConfig = {
       codec: 'opus',
       sampleRate: DECODER_SAMPLE_RATE,
-      numberOfChannels: 1,
+      numberOfChannels: configuration.channels,
       description: configuration.description,
     };
 
@@ -194,6 +200,7 @@ export class OpusWebCodecsDecoder {
       const packet = this.pendingPackets.shift();
       try {
         this.submittedPackets += 1;
+        this.pendingOutputTiming.push({ timestampUs: packet.timestampUs, durationUs: packet.durationUs, resume: packet.resume, consumedFrames: 0 });
         this.decoder.decode(new this.EncodedAudioChunkCtor({
           type: 'key',
           timestamp: packet.timestampUs,
@@ -216,24 +223,35 @@ export class OpusWebCodecsDecoder {
       const frames = audioData.numberOfFrames;
       const channels = audioData.numberOfChannels;
       const sampleRate = audioData.sampleRate;
-      const timestampUs = Number.isFinite(audioData.timestamp) ? audioData.timestamp : null;
       const samples = copyAudioDataToInterleavedFloat32(audioData);
       this.decodedBlocks += 1;
       this.decodedSamples += frames;
       this.outputSampleRate = sampleRate;
-      if (timestampUs !== null && this.expectedTimestampUs !== null) {
-        const gapUs = timestampUs - this.expectedTimestampUs;
-        if (gapUs > 2000 && gapUs <= 200000) {
-          const silenceFrames = Math.round(gapUs * sampleRate / 1000000);
-          if (silenceFrames > 0) {
+      // WebCodecs may rebase Opus output timestamps onto a continuous clock.
+      // Match decoded sample spans to submitted packets, including split/merged
+      // output blocks, so UDP pauses retain their own timing and resume marker.
+      let offset = 0;
+      while (offset < frames) {
+        const timing = this.pendingOutputTiming[0];
+        if (!timing) throw new Error('Opus output has no submitted packet timing');
+        const packetFrames = Math.round(timing.durationUs * sampleRate / 1000000);
+        const count = Math.min(frames - offset, packetFrames - timing.consumedFrames);
+        const timestampUs = timing.timestampUs + Math.round(timing.consumedFrames * 1000000 / sampleRate);
+        const resume = timing.resume && timing.consumedFrames === 0;
+        if (!resume && this.expectedTimestampUs !== null) {
+          const gapUs = timestampUs - this.expectedTimestampUs;
+          if (gapUs > 2000 && gapUs <= 200000) {
+            const silenceFrames = Math.round(gapUs * sampleRate / 1000000);
             this.concealedSamples += silenceFrames;
-            this.onPcm(new Float32Array(silenceFrames * channels), silenceFrames, sampleRate, channels);
+            if (silenceFrames > 0) this.onPcm(new Float32Array(silenceFrames * channels), silenceFrames, sampleRate, channels);
           }
         }
+        this.onPcm(samples.slice(offset * channels, (offset + count) * channels), count, sampleRate, channels, { resume });
+        this.expectedTimestampUs = timestampUs + Math.round(count * 1000000 / sampleRate);
+        timing.consumedFrames += count;
+        offset += count;
+        if (timing.consumedFrames >= packetFrames) this.pendingOutputTiming.shift();
       }
-      this.onPcm(samples, frames, sampleRate, channels);
-      this.expectedTimestampUs = (timestampUs === null ? this.expectedTimestampUs || 0 : timestampUs)
-        + Math.round(frames * 1000000 / sampleRate);
       this.decodePending();
     } catch (error) {
       this.handleDecoderError(error, generation);
@@ -248,6 +266,7 @@ export class OpusWebCodecsDecoder {
   }
 
   closeDecoder() {
+    this.pendingOutputTiming = [];
     if (!this.decoder) return;
     try {
       if (this.decoder.state !== 'closed') this.decoder.close();

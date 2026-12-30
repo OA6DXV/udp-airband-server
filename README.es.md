@@ -458,11 +458,13 @@ Los reproductores individual y multistream ofrecen tres perfiles permanentes:
 | --- | --- | --- |
 | RAW | PCM float32 original | Sample rate y canales de la entrada UDP |
 | Normal (predeterminado) | IMA ADPCM | Frames de hasta 40 ms; solo envia audio cuando llega UDP |
-| Internet lento | Opus mono con libopus directo | 20 ms; 20 kb/s a 8 kHz y 32 kb/s a 16 kHz |
+| Internet lento | Opus mono/estéreo con libopus directo | 20 ms; 20 kb/s a 8 kHz y 32 kb/s a 16 kHz por canal |
 
 Los tres perfiles usan AudioWorklet y requieren HTTPS o localhost. Internet lento tambien requiere WebCodecs con decodificacion Opus compatible. Si falta soporte del navegador, el reproductor muestra el error sin cambiar automaticamente de codec. Los controles de volumen y silencio son locales y conservan la misma interfaz al cambiar de perfil.
 
 No hay opciones de audio que configurar en server.conf ni en la linea de comandos. Las secciones antiguas [compressed] y [audio] se ignoran; el servidor no agrega ni modifica sus parametros. AAC, HLS, Ogg y sus fallbacks fueron retirados. El servidor requiere el modulo nativo y libopus para ofrecer los tres perfiles.
+
+Internet lento envia audio Opus solamente cuando llega UDP. Con `continuous = false` en RTLSDR-Airband, las pausas de UDP no generan paquetes de audio artificiales. El AudioWorklet produce silencio localmente y prepara su cola habitual de 100 ms al volver el audio. La secuencia de paquetes y el tiempo del audio son independientes, por lo que estas pausas no cuentan como paquetes perdidos. Los mensajes de estado y de mantenimiento de WebSocket siguen consumiendo algunos datos durante las pausas.
 
 Todos los oyentes de una frecuencia comparten un encoder Opus. Cuando se va el ultimo oyente, se conserva durante 10 segundos. Los frames completos se codifican y envian inmediatamente al llegar por UDP; el AudioWorklet controla el ritmo de reproduccion. El buffer de inicio sigue siendo 100 ms.
 

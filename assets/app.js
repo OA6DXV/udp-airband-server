@@ -595,7 +595,7 @@ async function ensureOpusRealtimeWorklet() {
         const node = new AudioWorkletNode(audioContext, 'opus-pcm', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
-          outputChannelCount: [1],
+          outputChannelCount: [2],
         });
         node.port.onmessage = ({ data }) => {
           if (data?.type === 'worklet-diagnostics') opusRealtimeWorkletDiagnostics = data;
@@ -623,7 +623,7 @@ async function ensurePcmWorkletConnected() {
   return node;
 }
 
-function deliverOpusRealtimePcm(samples, frames, sampleRate, channels) {
+function deliverOpusRealtimePcm(samples, frames, sampleRate, channels, timing = {}) {
   const node = opusRealtimeWorkletNode;
   if (!node || currentMode !== 'opus-live' || !audioContext || audioContext.state !== 'running') {
     opusRealtimeDeliveryDroppedFrames += frames;
@@ -639,7 +639,7 @@ function deliverOpusRealtimePcm(samples, frames, sampleRate, channels) {
     lastAudioAt = Date.now();
   }
   try {
-    node.port.postMessage({ type: 'samples', buffer: samples.buffer, frames, channels }, [samples.buffer]);
+    node.port.postMessage({ type: 'samples', buffer: samples.buffer, frames, channels, resume: timing.resume === true }, [samples.buffer]);
     opusRealtimeDeliveredFrames += frames;
   } catch (error) {
     opusRealtimeDeliveryDroppedFrames += frames;
@@ -915,7 +915,7 @@ function drawBarWaveform() {
   const centerY = canvas.height / 2;
   const barStride = waveformBarWidth + waveformBarGap;
   const barCount = Math.max(1, Math.floor((canvas.width + waveformBarGap) / barStride));
-  const channels = currentMode === 'opus-live' ? 1 : config.channels;
+  const channels = config.channels;
   const frames = channels ? Math.floor(latestWave.length / channels) : 0;
   const totalWidth = barCount * waveformBarWidth + (barCount - 1) * waveformBarGap;
   let x = Math.max(0, (canvas.width - totalWidth) / 2);
