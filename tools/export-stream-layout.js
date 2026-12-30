@@ -3,7 +3,7 @@
 // One-time export only: normal server startup never consults the legacy layout tables.
 const fs = require('node:fs');
 const path = require('node:path');
-const { openSqliteDatabase } = require('../lib/sqlite-database');
+const { DatabaseSync } = require('node:sqlite');
 const { loadStreamsFromConfig, validateStreams } = require('../lib/streams');
 
 function exportStreamLayout(configPath, databasePath) {
@@ -11,14 +11,16 @@ function exportStreamLayout(configPath, databasePath) {
   const config = JSON.parse(original);
   if (config.sections !== undefined) throw new Error('This file already defines sections; export refused.');
   if (!fs.existsSync(databasePath)) throw new Error('Legacy database does not exist.');
-  const database = openSqliteDatabase({ filePath: databasePath, fs, path });
+  const database = new DatabaseSync(databasePath, { readOnly: true });
   let sections;
   let layout;
   try {
-    database.transaction(() => {
-      sections = database.db.prepare('SELECT id, name FROM stream_sections ORDER BY sort_order, name COLLATE NOCASE').all();
-      layout = database.db.prepare('SELECT stream_name, section_id FROM stream_layout ORDER BY sort_order, stream_name COLLATE NOCASE').all();
-    });
+    database.exec('BEGIN');
+    const tables = database.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('stream_sections','stream_layout')").get();
+    if (tables.n !== 2) throw new Error('No legacy stream layout found. No export is required.');
+    sections = database.prepare('SELECT id, name FROM stream_sections ORDER BY sort_order, name COLLATE NOCASE').all();
+    layout = database.prepare('SELECT stream_name, section_id FROM stream_layout ORDER BY sort_order, stream_name COLLATE NOCASE').all();
+    database.exec('COMMIT');
   } finally {
     database.close();
   }

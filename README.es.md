@@ -27,7 +27,7 @@ La utilidad de este enfoque es la baja latencia y la simplicidad. RTLSDR-Airband
 
 Clona el repositorio e instala las dependencias de Node.js:
 
-Para la preview 1.9 en Debian/Ubuntu, instala primero libopus y las herramientas de compilacion nativa:
+Usa Node.js 22.13 o posterior en Linux. Recomendamos Node 24. En Debian o Ubuntu instala libopus y las herramientas de compilación. Repite `npm ci` al cambiar de versión de Node o de equipo para recompilar el módulo nativo.
 
 ```bash
 sudo apt install build-essential python3 node-gyp libopus0
@@ -36,7 +36,7 @@ sudo apt install build-essential python3 node-gyp libopus0
 ```bash
 git clone https://github.com/OA6DXV/udp-airband-server.git
 cd udp-airband-server
-npm install
+npm ci
 ```
 
 Copia la configuracion de streams de ejemplo:
@@ -111,7 +111,7 @@ Campos importantes:
 - `[logging].colors`: usa `true` para colorear logs en terminal. Mantenlo en `false` para logs normales de servicio con `systemd`.
 - `[ssl]`: modo HTTPS opcional para el mismo host y puerto de `[web]`. Activalo y define rutas validas `key` y `cert` cuando quieras que Node.js sirva TLS directamente. Si SSL esta activado pero faltan las rutas del certificado o son invalidas, el servidor muestra un warning y cae a HTTP en el mismo puerto.
 
-Las metricas de ejecucion, los valores Last Heard, la geolocalizacion y la autenticacion de Web Admin se guardan exclusivamente en SQLite, de forma predeterminada en `data/localdb.sqlite`. En Node.js 22.13+ (incluido Node 24), el modulo integrado `node:sqlite` se usa automaticamente sin warnings ni paquetes adicionales. Las instalaciones antiguas de Node.js deben instalar el driver de compatibilidad con `npm install better-sqlite3`.
+Las métricas, Last Heard, la geolocalización y la autenticación de Web Admin usan `node:sqlite` en `data/localdb.sqlite` por defecto. La definición, el orden y las secciones de los streams se guardan en `streams.json`. SQLite y libopus son necesarios incluso con `[admin].enabled = false`.
 
 Si una actualizacion detecta los archivos heredados `data/user-history.json`, `data/last-heard.json` o `data/geo-cache.json`, el inicio muestra una advertencia de migracion. Detiene el servidor y ejecuta:
 
@@ -154,19 +154,19 @@ Las direcciones privadas, loopback, link-local y otras direcciones no publicas n
 
 Campos importantes:
 
-- `name`: id seguro para URL. Un stream llamado `tower` queda disponible en `/tower`.
+- `name`: id seguro para URL. Un stream llamado `tower` queda disponible en `/tower`. El nombre `multi` está reservado.
 - `label`: nombre visible en la UI.
 - `udpPort`: puerto UDP donde este servidor escucha el audio de RTLSDR-Airband.
-- `sampleRate`: sample rate del audio PCM float entrante.
+- `sampleRate`: frecuencia de entrada entre 1000 y 96000 Hz. Internet lento admite 8000 y 16000 Hz.
 - `channels`: `1` para mono o `2` para stereo/interleaved.
 - `udpHost`: direccion UDP opcional por stream. Si se omite, se usa `[udp].host`.
 
-La configuracion de ejemplo crea:
+Usa `localhost` en el servidor. Para otros dispositivos, configura HTTPS mediante proxy inverso o TLS en Node para que funcione AudioWorklet.
 
 ```text
-http://SERVER_IP:8585/
-http://SERVER_IP:8585/tower
-http://SERVER_IP:8585/test
+http://localhost:8585/
+http://localhost:8585/tower
+http://localhost:8585/test
 ```
 
 ## Configuracion De RTLSDR-Airband
@@ -181,7 +181,7 @@ outputs: (
     type = "udp_stream";
     dest_address = "127.0.0.1";
     dest_port = 8686;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
@@ -194,7 +194,7 @@ outputs: (
     type = "udp_stream";
     dest_address = "192.0.2.25";
     dest_port = 8686;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
@@ -207,14 +207,14 @@ outputs: (
     type = "udp_stream";
     dest_address = "127.0.0.1";
     dest_port = 8690;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
 
 El valor `dest_port` en RTLSDR-Airband debe coincidir con `udpPort` en `streams.json`. El sample rate y la cantidad de canales en `streams.json` tambien deben coincidir con el audio producido por RTLSDR-Airband.
 
-Se recomienda `continuous = true` porque mantiene activa la salida del receptor y ayuda a que la reproduccion en navegador se mantenga sincronizada. El servidor igual detecta actividad UDP real y muestra `Waiting for UDP` hasta recibir al menos un paquete.
+Con `continuous = false` el receptor puede dejar de enviar UDP durante los silencios. Con `true` el envío es continuo y Last Heard registra actividad UDP incluso durante los silencios.
 
 ## Iniciar El Servidor
 
@@ -299,7 +299,7 @@ Web Admin requiere al menos un administrador habilitado guardado en la misma bas
 Instala las dependencias antes de activar Web Admin:
 
 ```bash
-npm install
+npm ci
 ```
 
 Si `ADMIN_AUTH_SECRET` y `ADMIN_ALTCHA_SECRET` no existen, el primer arranque de Web Admin crea `data/admin-secrets.env` con valores privados aleatorios y reutiliza ese archivo en los siguientes inicios. Manten este archivo privado e incluyelo en tus respaldos.
@@ -385,7 +385,7 @@ Las secciones, asignaciones y orden se guardan en `streams.json`, no en SQLite. 
 
 Para actualizar desde una version que guardaba la organizacion en SQLite, exportala una sola vez antes de iniciar la nueva version: `node tools/export-stream-layout.js /ruta/streams.json /ruta/localdb.sqlite`. La herramienta crea un respaldo, conserva el orden y las asignaciones actuales y rechaza archivos que ya tienen `sections`. El servidor ignora la organizacion antigua de la DB.
 
-Al aplicar cambios se valida la configuracion completa y se actualiza `streams.json` de forma atomica. El boton amarillo **Reload streams** vuelve a leer los cambios hechos directamente en el archivo y los aplica con la misma validacion y restauracion ante errores. Los cambios de orden, secciones o nombres visibles conservan los listeners y encoders actuales. Los cambios de rutas o entradas de audio reconectan las sesiones de audio del navegador. Si no se puede abrir un puerto UDP nuevo, se restaura la configuracion anterior en ejecucion sin reemplazar el archivo con la propuesta fallida.
+Al aplicar cambios se valida la configuracion completa y se actualiza `streams.json` de forma atomica. El boton amarillo **Reload streams** vuelve a leer los cambios hechos directamente en el archivo y los aplica con la misma validacion y restauracion ante errores. Los cambios de orden, secciones o nombres visibles conservan los listeners y encoders actuales. Agregar o eliminar un stream conserva las sesiones y los codificadores de las demás frecuencias. Los cambios de ruta o de entrada notifican a los oyentes afectados. Comprueba las ediciones manuales del archivo antes de reiniciar si falla una recarga. Si no se puede abrir un puerto UDP nuevo, se restaura la configuracion anterior en ejecucion sin reemplazar el archivo con la propuesta fallida.
 
 La grafica de usuarios conectados utiliza el contador interno de clientes unicos del servidor en lugar de analizar logs. Las muestras de un minuto se conservan durante 12 horas en SQLite.
 
@@ -395,13 +395,16 @@ El boton de reinicio envia una senal de cierre controlado despues de pedir confi
 [Service]
 ExecStart=/usr/bin/node /opt/udp-airband-server/server.js --webserver 8584
 EnvironmentFile=/etc/udp-airband-admin.env
-Restart=on-failure
+User=airband
+Group=airband
+Restart=always
+RestartSec=5
 ```
 
 Luego abre la pagina principal:
 
 ```text
-http://SERVER_IP:8585/
+http://localhost:8585/
 ```
 
 Abre una pagina de stream y presiona `Start Audio`. Los navegadores requieren una accion del usuario antes de permitir audio.
@@ -464,7 +467,7 @@ Los tres perfiles usan AudioWorklet y requieren HTTPS o localhost. Internet lent
 
 No hay opciones de audio que configurar en server.conf ni en la linea de comandos. Las secciones antiguas [compressed] y [audio] se ignoran; el servidor no agrega ni modifica sus parametros. AAC, HLS, Ogg y sus fallbacks fueron retirados. El servidor requiere el modulo nativo y libopus para ofrecer los tres perfiles.
 
-Internet lento envia audio Opus solamente cuando llega UDP. Con `continuous = false` en RTLSDR-Airband, las pausas de UDP no generan paquetes de audio artificiales. El AudioWorklet produce silencio localmente y prepara su cola habitual de 100 ms al volver el audio. La secuencia de paquetes y el tiempo del audio son independientes, por lo que estas pausas no cuentan como paquetes perdidos. Los mensajes de estado y de mantenimiento de WebSocket siguen consumiendo algunos datos durante las pausas.
+Cuando deja de llegar UDP, Internet lento completa la última trama y entrega las muestras pendientes de libopus una sola vez. Durante la pausa solo continúa el tráfico de control. El reloj local del AudioWorklet da un margen inicial de 100 ms y permite reproducir incluso ráfagas más cortas sin esperar otro paquete.
 
 Todos los oyentes de una frecuencia comparten un encoder Opus. Cuando se va el ultimo oyente, se conserva durante 10 segundos. Los frames completos se codifican y envian inmediatamente al llegar por UDP; el AudioWorklet controla el ritmo de reproduccion. El buffer de inicio sigue siendo 100 ms.
 
@@ -476,11 +479,11 @@ Para diagnosticar, ejecuta server.js -D y consulta opus_audio_diagnostics. En el
 
 La pagina del stream muestra contador de usuarios, estado UDP/stream, buffered, bandwidth, ultima transmision, modo, ganancia, grafica de onda y nivel de audio.
 
-Cuando el stream fue validado por al menos un paquete UDP, el estado cambia a `Connected`. Al presionar `Connected`, la pagina cambia a `Push to Reconnect`, cierra solo el socket de audio y detiene el consumo de bandwidth sin cerrar la pagina ni la conexion de control/estado. Al presionar `Push to Reconnect`, se reanuda el mismo modo que estaba activo antes de pausar.
+El reproductor indica `Esperando UDP` tras tres segundos sin entrada. El WebSocket puede seguir conectado. Pulsa el estado para pausar o reanudar el audio. Los contadores públicos muestran navegadores únicos con audio abierto, incluso durante silencios. La página individual cuenta su frecuencia y la portada y multistream muestran el total del servidor. El panel también muestra los usuarios conectados antes de iniciar el audio. Geo Live usa los clientes conectados y el mapa histórico agrupa redes anonimizadas en caché.
 
 La ultima transmision es detectada por el servidor y se guarda en SQLite, asi la pagina principal y nuevos oyentes pueden ver la ultima actividad conocida incluso despues de reiniciar el servidor.
 
-La pagina principal lista todos los feeds configurados bajo `Real-time Airband audio streams`, muestra usuarios activos, selector de idioma, ruta, informacion de canales/sample rate y la ultima transmision detectada por el servidor para cada feed.
+La pagina principal lista todos los feeds configurados bajo `Real-time Airband audio streams`, muestra oyentes, selector de idioma, ruta, informacion de canales/sample rate y la ultima transmision detectada por el servidor para cada feed.
 
 ## Herramientas De Prueba
 

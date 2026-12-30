@@ -27,7 +27,7 @@ The useful part of this approach is latency and simplicity. RTLSDR-Airband can k
 
 Clone the repository and install the Node.js dependencies:
 
-For the 2.0 preview on Debian/Ubuntu, install the libopus runtime and native build tools first:
+Use Node.js 22.13 or later (24 recommended) on Linux. On Debian/Ubuntu install the libopus runtime and native build tools first. Run `npm ci` again after changing Node or moving between machines to rebuild the native addon.
 
 ```bash
 sudo apt install build-essential python3 node-gyp libopus0
@@ -36,7 +36,7 @@ sudo apt install build-essential python3 node-gyp libopus0
 ```bash
 git clone https://github.com/OA6DXV/udp-airband-server.git
 cd udp-airband-server
-npm install
+npm ci
 ```
 
 Copy the example stream configuration:
@@ -111,7 +111,7 @@ Important fields:
 - `[logging].colors`: set to `true` to color terminal logs. Keep it `false` for normal `systemd` service logs.
 - `[ssl]`: optional HTTPS mode for the same `[web]` host and port. Enable it and provide valid `key` and `cert` paths when you want Node.js to serve TLS directly. If SSL is enabled but the certificate paths are missing or invalid, the server logs a warning and falls back to HTTP on the same port.
 
-Runtime metrics, Last Heard values, geolocation data, and Web Admin authentication are stored in SQLite at `data/localdb.sqlite` by default. Feed definitions, order, and sections are stored in `streams.json`. On Node.js 22.13+ (including Node 24), the built-in `node:sqlite` module is used automatically with no warning or extra package. Older Node.js installations must install the compatibility driver with `npm install better-sqlite3`.
+Runtime metrics, Last Heard, geolocation and Web Admin authentication use built-in `node:sqlite` at `data/localdb.sqlite` by default. Stream definitions, order and sections live in `streams.json`. SQLite and libopus are required even with `[admin].enabled = false`.
 
 If an upgrade detects legacy `data/user-history.json`, `data/last-heard.json`, or `data/geo-cache.json` files, startup prints a migration warning. Stop the server and run:
 
@@ -154,19 +154,19 @@ Private, loopback, link-local, and other non-public addresses are never sent to 
 
 Important fields:
 
-- `name`: URL-safe stream id. A stream named `tower` is available at `/tower`.
+- `name`: URL-safe stream id. A stream named `tower` is available at `/tower`. The name `multi` is reserved.
 - `label`: display name shown in the UI.
 - `udpPort`: UDP port where this server listens for RTLSDR-Airband audio.
-- `sampleRate`: sample rate of the incoming float PCM audio.
+- `sampleRate`: input rate from 1000 to 96000 Hz. Low Data supports 8000 and 16000 Hz.
 - `channels`: `1` for mono or `2` for stereo/interleaved input.
 - `udpHost`: optional per-stream UDP bind address. When omitted, `[udp].host` is used.
 
-The sample configuration creates:
+Use `localhost` on the server. For other devices use HTTPS through a reverse proxy or Node TLS so AudioWorklet can start.
 
 ```text
-http://SERVER_IP:8585/
-http://SERVER_IP:8585/tower
-http://SERVER_IP:8585/test
+http://localhost:8585/
+http://localhost:8585/tower
+http://localhost:8585/test
 ```
 
 ## RTLSDR-Airband Configuration
@@ -181,7 +181,7 @@ outputs: (
     type = "udp_stream";
     dest_address = "127.0.0.1";
     dest_port = 8686;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
@@ -194,7 +194,7 @@ outputs: (
     type = "udp_stream";
     dest_address = "192.0.2.25";
     dest_port = 8686;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
@@ -207,14 +207,14 @@ outputs: (
     type = "udp_stream";
     dest_address = "127.0.0.1";
     dest_port = 8690;
-    continuous = true;
+    continuous = false;
   }
 );
 ```
 
 The `dest_port` value in RTLSDR-Airband must match `udpPort` in `streams.json`. The sample rate and channel count in `streams.json` must also match the audio produced by RTLSDR-Airband.
 
-`continuous = true` is recommended because it keeps the receiver output active and makes browser playback easier to keep synchronized. The server still tracks actual UDP activity and reports `Waiting for UDP` until at least one packet is received.
+With `continuous = false`, the receiver can stop sending UDP during silence. With `true`, it streams continuously and Last Heard reflects UDP activity, including silence.
 
 ## Starting The Server
 
@@ -299,7 +299,7 @@ Web Admin requires at least one enabled administrator stored in the same SQLite 
 Install dependencies before enabling Web Admin:
 
 ```bash
-npm install
+npm ci
 ```
 
 If `ADMIN_AUTH_SECRET` and `ADMIN_ALTCHA_SECRET` are not provided, the first Web Admin startup creates `data/admin-secrets.env` with private random values and reuses that file on later starts. Keep this file private and include it in backups.
@@ -381,7 +381,7 @@ ssh -L 8584:127.0.0.1:8584 user@SERVER_IP
 
 Then open `http://127.0.0.1:8584/` in the local browser. Do not expose this port directly to the internet: the page can add, edit, and remove feeds, change UDP hosts, ports, sample rates, and channel counts, and request a server restart.
 
-The stream editor lets you drag streams to reorder them, assign them to named receiver sections, and change the section order. The `sections` array defines section order, and the `streams` array defines stream order; optional `sectionId` assigns each stream to a section. Web Admin saves the same `streams.json` file that you can edit manually. Layout-only changes preserve listeners. Applying feed changes validates the complete configuration and updates `streams.json` without restarting Node. The yellow **Reload streams** button rereads direct edits to `streams.json` through the same validation and rollback path. Display-name-only changes preserve current listeners. Changes to routes or audio inputs reconnect affected browser audio sessions. If a new UDP port cannot be bound, the previous runtime configuration and file are restored.
+The stream editor lets you drag streams to reorder them, assign them to named receiver sections, and change the section order. The `sections` array defines section order, and the `streams` array defines stream order; optional `sectionId` assigns each stream to a section. Web Admin saves the same `streams.json` file that you can edit manually. Layout-only changes preserve listeners. Applying feed changes validates the complete configuration and updates `streams.json` without restarting Node. The yellow **Reload streams** button rereads direct edits to `streams.json` through the same validation and rollback path. Display-name-only changes preserve current listeners. Adding or removing a stream preserves unrelated audio sessions and encoders. Changing a route or its transport notifies affected players. A failed bind triggers rollback of the runtime inputs. Check manual edits on disk before restarting.
 
 When upgrading from a release that stored layout in SQLite, export it once before starting the new release: `node tools/export-stream-layout.js /path/streams.json /path/localdb.sqlite`. The tool backs up the original file, preserves the existing order and assignments, and refuses to overwrite a file that already has `sections`. Old database layout rows are ignored by the server.
 
@@ -393,13 +393,16 @@ The restart button sends the process a graceful termination signal after confirm
 [Service]
 ExecStart=/usr/bin/node /opt/udp-airband-server/server.js --webserver 8584
 EnvironmentFile=/etc/udp-airband-admin.env
-Restart=on-failure
+User=airband
+Group=airband
+Restart=always
+RestartSec=5
 ```
 
 Then open the home page:
 
 ```text
-http://SERVER_IP:8585/
+http://localhost:8585/
 ```
 
 Open a stream page, then press `Start Audio`. Browsers require a user gesture before audio playback can begin.
@@ -462,7 +465,7 @@ All profiles require AudioWorklet and HTTPS or localhost. Low Data also requires
 
 Audio requires no server.conf or command-line settings. Old [compressed] and [audio] sections are ignored; startup does not add or modify their parameters. AAC, HLS, Ogg, and their playback fallbacks have been removed. The server requires the native module and libopus to provide all three profiles.
 
-Low Data sends Opus audio only while UDP input arrives. With RTLSDR-Airband `continuous = false`, UDP pauses generate no synthetic audio packets. The AudioWorklet produces silence locally and restores its normal 100 ms queue when audio resumes. Packet sequence numbers and media timestamps are independent, so intentional pauses do not count as packet loss. WebSocket heartbeats and UI status updates still use some bandwidth during pauses.
+After UDP stops, Low Data finishes the last partial frame and drains libopus delay once. No ongoing silence packets are sent. Status and heartbeat traffic continues. The AudioWorklet uses a local 100 ms startup clock, so even a shorter isolated burst plays without another UDP packet.
 
 Local RAW relays connected directly over loopback with `?internal=1` are excluded from global user counts, per-stream listener counts, and user history. Legacy local `opus-mirror-*` client IDs receive the same treatment. Public or reverse-proxied requests are always counted, even if they use those identifiers. Relays continue receiving the original audio.
 
@@ -476,11 +479,11 @@ For diagnostics, run server.js -D and inspect opus_audio_diagnostics. In the bro
 
 The stream page shows listener count, UDP/stream state, buffering, bandwidth, last transmission time, mode, gain, waveform, and audio level.
 
-When the stream has been validated by at least one UDP packet, the status changes to `Connected`. Pressing `Connected` switches the page to `Push to Reconnect`, closes only the audio stream socket, and stops bandwidth consumption without closing the web page or the control/status connection. Pressing `Push to Reconnect` resumes the same mode that was active before pausing.
+The player shows `Waiting for UDP` after three seconds without input. Its WebSocket can still be connected. Press the status control to pause or resume audio. Public counts use unique browser IDs with open audio, including during squelch. The player counts its own frequency, the home and multistream pages show the server total. Admin also counts connected player pages before audio starts. Geo Live uses connected clients while the historical map groups cached anonymized networks.
 
 Last transmission time is tracked by the server and persisted in SQLite, so the home page and new listeners can still see the latest known activity after a server restart.
 
-The home page lists all configured feeds under `Real-time Airband audio streams`, shows the active user count, language selector, route, channel/sample-rate information, and the server-side last transmission time for each feed.
+The home page lists all configured feeds under `Real-time Airband audio streams`, shows the listener count, language selector, route, channel/sample-rate information, and the server-side last transmission time for each feed.
 
 ## Test Tools
 

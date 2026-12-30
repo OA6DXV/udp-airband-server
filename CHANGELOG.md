@@ -1,12 +1,27 @@
 # Changelog
 
-## 2.0-preview - 2026-10-11
+## 2.0.0-rc.1
 
 ### English
 
-- Excluded direct loopback RAW test relays from global and per-stream listener metrics, including legacy opus-mirror clients, while preserving their audio delivery.
-- Fixed phantom connected users by acknowledging WebSocket close frames, cleaning up each connection once, and checking protocol pings every 15 seconds with a 45-second response timeout.
-- Fixed user history sampling during continuous activity so every minute retains its own sample, and record zero users at process startup.
+- Standardized RAW, Normal (ADPCM, default) and Low Data (Opus) on AudioWorklet. Removed legacy codec flags and FFmpeg playback paths.
+- Preserved stereo, enabled isolated short transmissions and drained Opus once at the end of each burst. No continuous media traffic during UDP silence.
+- Added receiver sections, drag ordering and section playback in streams.json. Unchanged receivers and audio sessions stay online during edits. Invalid multistream links report unavailable frequencies.
+- Added initial Last Heard labels, shared status updates, live geography and separate connected and listening counts. Fixed duplicate tabs and silent listener accounting.
+- Requires Node.js 22.13 or later, built-in SQLite and native libopus. Rebuild with npm ci before starting.
+
+### Español
+
+- RAW, Normal (ADPCM, predeterminado) e Internet lento (Opus) usan AudioWorklet. Se retiraron los ajustes de códecs antiguos y las rutas de reproducción con FFmpeg.
+- Se conservan los canales estéreo y las transmisiones breves. Opus entrega las muestras finales de cada ráfaga y queda en reposo durante el silencio UDP.
+- Las secciones, el orden y las asignaciones se guardan en streams.json. La recarga conserva el audio de las frecuencias sin cambios y multistream avisa de frecuencias ausentes.
+- Se añadieron Last Heard inicial, estado compartido, geografía en vivo y contadores de oyentes y conexiones que conservan las sesiones en silencio y deduplican pestañas.
+- Requiere Node.js 22.13 o posterior, SQLite integrado y libopus nativo. Recompila con npm ci antes de iniciar.
+
+## 1.9 - 2026-10-11
+
+### English
+
 - Removed server-side realtime Opus pacing and its 200 ms discard queue; complete input frames are encoded and sent on arrival, with incomplete samples preserved across UDP gaps.
 - Anchored idle Opus silence to absolute deadlines so timer rounding does not starve the AudioWorklet between transmissions; catch-up is limited to two synthetic frames.
 - Added server and browser audio accounting to distinguish source encoding, client packet drops, decoder queue losses, and AudioWorklet underruns/overflows.
@@ -14,15 +29,11 @@
 - Added direct libopus encoding of 20 ms float PCM frames for 8 kHz and 16 kHz single streams, with no FFmpeg dependency for Opus.
 - Shared one Opus encoder among listeners of a stream and retained it for 10 seconds after the last listener disconnects.
 - Added WebCodecs Opus decoding and AudioWorklet PCM playback for the single-stream browser profiles: raw, ADPCM, and Opus Realtime.
-- Made RAW, Normal (ADPCM, default), and low data (Opus) permanent profiles for single-stream and multistream playback, all through AudioWorklet.
-- Removed AAC/HLS routes, the unused Ogg parser, MediaSource/native-audio fallbacks, and configurable audio codec settings. Existing audio settings are ignored and are no longer generated or updated.
+- Replaced the single-stream Compatible AAC choice with Opus Realtime. Legacy AAC/HLS and multi-stream native AAC still use FFmpeg.
 - Added native build and UDP-to-WebSocket integration tests. iPhone locked-screen playback remains a device validation step.
 
 ### Espanol
 
-- Se excluyeron los puentes RAW locales de prueba de los contadores globales y por stream, incluidos clientes opus-mirror heredados, manteniendo su entrega de audio.
-- Se corrigieron usuarios fantasma: se responden los cierres WebSocket, cada conexion se limpia una sola vez y se comprueba su estado con pings cada 15 segundos y 45 segundos para responder.
-- Se corrigio el muestreo del historial con actividad continua para conservar una muestra por minuto y se registra cero usuarios al iniciar el proceso.
 - Se elimino la temporizacion Opus del servidor y su cola de descarte de 200 ms; los frames completos se codifican y envian al llegar y las muestras incompletas se conservan entre pausas UDP.
 - Se anclo el silencio Opus a plazos absolutos para que el redondeo de temporizadores no deje vacio el AudioWorklet entre transmisiones; la recuperacion se limita a dos frames sinteticos.
 - Se agregaron contadores de audio en servidor y navegador para distinguir codificacion, descartes para clientes, perdida en la cola del decoder y underruns/overflows del AudioWorklet.
@@ -30,8 +41,7 @@
 - Se agrego codificacion directa con libopus de frames PCM float de 20 ms para streams individuales de 8 kHz y 16 kHz, sin depender de FFmpeg para Opus.
 - Se comparte un encoder Opus entre los oyentes de cada stream y se conserva durante 10 segundos tras desconectarse el ultimo.
 - Se agrego decodificacion Opus con WebCodecs y reproduccion PCM con AudioWorklet para raw, ADPCM y Opus Realtime en el reproductor individual.
-- RAW, Normal (ADPCM, predeterminado) y low data (Opus) son perfiles permanentes en streams individuales y multistream, todos mediante AudioWorklet.
-- Se eliminaron rutas AAC/HLS, el parser Ogg sin uso, fallbacks MediaSource/audio nativo y opciones configurables de codecs. Las opciones de audio existentes se ignoran y ya no se generan ni actualizan.
+- Se reemplazo la opcion Compatible AAC individual por Opus Realtime. AAC/HLS heredados y AAC nativo multistream siguen usando FFmpeg.
 - Se agregaron pruebas de compilacion nativa y de UDP a WebSocket. La reproduccion con la pantalla del iPhone bloqueada queda pendiente de validar en el dispositivo.
 
 ## 1.8 - 2026-07-29

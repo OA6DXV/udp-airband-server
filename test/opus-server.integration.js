@@ -95,7 +95,8 @@ async function main() {
       await response.text();
     }
     const rejected = new WebSocket(`ws://127.0.0.1:${httpPort}/test/aac`);
-    sockets.push(rejected);
+    // A rejected handshake never joined the live sockets. Node 22.13 can
+    // report CONNECTING even after firing its terminal error event.
     await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('AAC route did not reject the connection')), 2000);
       rejected.addEventListener('open', () => { clearTimeout(timeout); reject(new Error('AAC route is still available')); }, { once: true });
@@ -139,7 +140,7 @@ async function main() {
     const decoded = decodeAdpcmFrame(Uint8Array.from(normal[0]).buffer);
     assert(decoded && decoded.frames === 320, 'Normal must preserve the full input frame count');
     assert(decoded.samples.some(value => Math.abs(value) > .1), 'Normal must contain decoded audio');
-    assert(output.includes('2.0-preview'), 'Server did not report the preview version');
+    assert(output.includes(require('../package.json').version), 'Server must report the package version');
     assert(!output.includes('ffmpeg_start'), 'Opus playback must not spawn FFmpeg');
     // Two full frames plus the finite tail holding libopus lookahead.
     await new Promise(resolve => setTimeout(resolve, 350));

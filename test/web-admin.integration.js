@@ -318,8 +318,7 @@ async function run() {
     reorderPlayer.close();
     await requestJson(adminPort, '/api/streams', { method: 'PUT', body: JSON.stringify(layoutOnly) });
     const layoutDatabase = openSqliteDatabase({ filePath: runtimeDatabasePath, fs, path });
-    assert.strictEqual(layoutDatabase.db.prepare('SELECT COUNT(*) AS count FROM stream_layout').get().count, 0);
-    assert.strictEqual(layoutDatabase.db.prepare('SELECT COUNT(*) AS count FROM stream_sections').get().count, 0);
+    assert.equal(layoutDatabase.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('stream_sections','stream_layout')").get().n, 0);
     layoutDatabase.close();
     updatedPlayer.close();
 
@@ -371,6 +370,7 @@ function testLayoutExport() {
     const original = JSON.stringify({ streams: [first, second] });
     fs.writeFileSync(configPath, original);
     const database = openSqliteDatabase({ filePath: databasePath, fs, path });
+    createLegacyLayout(database.db);
     database.db.prepare('INSERT INTO stream_sections (id, name, sort_order) VALUES (?, ?, ?)').run('old-id', 'CuscoFeeder', 0);
     database.db.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('second', 0, 'old-id');
     database.close();
@@ -700,6 +700,7 @@ async function testConfigEnabledStartup() {
   fs.mkdirSync(dataDir, { recursive: true });
   await createTestAdministrator(path.join(dataDir, 'runtime.sqlite'));
   const staleLayoutDatabase = openSqliteDatabase({ filePath: path.join(dataDir, 'runtime.sqlite'), fs, path });
+  createLegacyLayout(staleLayoutDatabase.db);
   staleLayoutDatabase.db.prepare('INSERT INTO stream_sections (id, name, sort_order) VALUES (?, ?, ?)').run('stale', 'Stale DB section', 0);
   staleLayoutDatabase.db.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('config-test', 0, 'stale');
   staleLayoutDatabase.close();
@@ -826,6 +827,11 @@ function request(port, pathname, options = {}) {
     if (options.body) req.write(options.body);
     req.end();
   });
+}
+
+function createLegacyLayout(db) {
+  db.exec(`CREATE TABLE stream_sections(id TEXT PRIMARY KEY, name TEXT, sort_order INTEGER);
+    CREATE TABLE stream_layout(stream_name TEXT PRIMARY KEY, section_id TEXT, sort_order INTEGER);`);
 }
 
 function openControlWebSocket(port, pathname, headers = {}) {

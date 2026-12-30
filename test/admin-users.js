@@ -16,12 +16,7 @@ run().catch((err) => {
 function testLegacySchemaMigration() {
   const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-admin-migration-test-'));
   const filePath = path.join(temporaryDir, 'legacy.sqlite');
-  let Database;
-  try {
-    ({ DatabaseSync: Database } = require('node:sqlite'));
-  } catch {
-    Database = require('better-sqlite3');
-  }
+  const { DatabaseSync: Database } = require('node:sqlite');
   const legacy = new Database(filePath);
   legacy.exec(`
     PRAGMA foreign_keys = ON;

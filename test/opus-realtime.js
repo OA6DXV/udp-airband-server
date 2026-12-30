@@ -4,7 +4,6 @@ const assert = require('assert');
 const { encodeOpusConfigFrame, encodeOpusPacketFrame } = require('../lib/compressed/opus-transport');
 const { createSharedOpus } = require('../lib/compressed/shared-opus');
 const opusNative = require('../lib/opus-native');
-const { createFramePacer } = require('../lib/frame-pacer');
 const { createRawPcmFramer } = require('../lib/raw-pcm');
 const { renderMultiStreamPage, renderStreamList } = require('../lib/streams');
 
@@ -239,31 +238,6 @@ async function main() {
   const frames16k = framer.push({ sampleRate: 16000, channels: 1 }, Buffer.alloc(1280));
   assert.strictEqual(frames16k.length, 1);
   assert.strictEqual(frames16k[0].length, 1280);
-
-  let clock = 1000;
-  const scheduled = [];
-  const delivered = [];
-  const pacer = createFramePacer({
-    frameMs: 20,
-    now: () => clock,
-    deliver: (item, frame) => delivered.push({ at: clock, frame }),
-    setTimer: (callback, delay) => {
-      const timer = { callback, delay };
-      scheduled.push(timer);
-      return timer;
-    },
-    clearTimer: () => {},
-  });
-  const pacedStream = {};
-  pacer.enqueue(pacedStream, ['first']);
-  clock = 1005;
-  pacer.enqueue(pacedStream, ['second']);
-  assert.deepStrictEqual(delivered.map((entry) => entry.frame), ['first']);
-  assert.strictEqual(scheduled[0].delay, 15);
-  clock = 1020;
-  scheduled[0].callback();
-  assert.deepStrictEqual(delivered.map((entry) => entry.at), [1000, 1020]);
-  pacer.reset(pacedStream);
 
   // Feed 100 ms UDP batches while the server checks for silence every 20 ms.
   // Input delivery must not schedule any additional media timers.

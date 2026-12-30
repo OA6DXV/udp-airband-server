@@ -4,6 +4,17 @@ npm-debug.log*
 .DS_Store
 server.conf
 server.conf.tmp
+server.conf.before-*
+streams.json
+streams.json.*
+certs/
+*.key
+*.pem
+*.sqlite*
+*.before-*
+tools/*.mp3
+.npm/
+*_Handoff.md
 data/
 .env
 .env.*

@@ -77,7 +77,7 @@ const translations = {
     labelOnlyChanges: 'Only display names changed. No stream reload is needed.',
     structuralChanges: 'Structural stream changes detected. Affected listeners will be notified.',
     labelChangesApplied: 'Display name changes were saved and applied live. Reload is not needed.',
-    structuralChangesApplied: 'Structural changes were saved. Reload streams to confirm the runtime configuration; affected listeners were notified.',
+    structuralChangesApplied: 'Changes applied. Unchanged streams stayed online.',
     layoutOnlyChanges: 'Only order or grouping changed. No stream reload is needed.',
     layoutChangesApplied: 'Stream order and sections were saved. No stream reload was needed.',
     discardChanges: 'Discard changes',
@@ -161,7 +161,7 @@ const translations = {
     labelOnlyChanges: 'Solo cambiaron nombres visibles. No es necesario recargar los streams.',
     structuralChanges: 'Se detectaron cambios estructurales. Los oyentes afectados serán notificados.',
     labelChangesApplied: 'Los nombres visibles se guardaron y actualizaron en vivo. No es necesario recargar.',
-    structuralChangesApplied: 'Los cambios estructurales se guardaron. Recarga los streams para confirmar la configuración activa; los oyentes afectados fueron notificados.',
+    structuralChangesApplied: 'Cambios aplicados. Los streams sin cambios siguieron en línea.'
     layoutOnlyChanges: 'Solo cambió el orden o la agrupación. No es necesario recargar los streams.',
     layoutChangesApplied: 'Se guardaron el orden y las secciones. No fue necesario recargar los streams.',
     discardChanges: 'Descartar cambios',
