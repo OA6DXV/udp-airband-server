@@ -341,7 +341,9 @@ function bindUdpServer(stream, logStartup) {
     const udpServer = dgram.createSocket('udp4');
     stream.udpServer = udpServer;
 
-    udpServer.on('message', (msg) => handleUdpMessage(stream, msg));
+    udpServer.on('message', (msg) => {
+      if (stream.udpServer === udpServer && streamsByName.get(stream.name) === stream) handleUdpMessage(stream, msg);
+    });
     const onBindError = (err) => {
       udpServer.removeListener('error', onBindError);
       reject(new Error(`UDP error on ${stream.name}: ${err.message}`));
@@ -811,86 +813,79 @@ async function applyValidatedStreamReplacement(candidateStreams, candidateSectio
   }
 
   const previousStreams = streams;
-  if (changeScope !== 'structural') {
-    try {
-      fs.renameSync(temporaryConfigPath, resolvedConfigPath);
-    } catch (err) {
-      safeUnlink(temporaryConfigPath);
-      const saveError = new Error(`Could not save ${configPath}: ${err.message}`);
-      saveError.statusCode = 500;
-      throw saveError;
+  const retained = new Set();
+  const replacements = [];
+  const nextStreams = candidateStreams.map(candidate => {
+    const current = streamsByName.get(candidate.name);
+    if (current && hasSameStreamTransport(current, candidate)) {
+      retained.add(current);
+      return current;
     }
-    const currentByName = new Map(previousStreams.map((stream) => [stream.name, stream]));
-    for (const candidate of candidateStreams) {
-      const current = currentByName.get(candidate.name);
-      current.label = candidate.label;
-      current.sectionId = candidate.sectionId;
-      broadcastControlEvent(current, {
-        type: 'streamUpdated',
-        stream: publicStreamState(current),
-      });
-    }
-    streams = candidateStreams.map((candidate) => currentByName.get(candidate.name));
-    streamSections = candidateSections;
-    logger.info('streams_reloaded', {
-      count: streams.length,
-      names: streams.map((stream) => stream.name).join(','),
-      listenersPreserved: true,
-    });
-    return {
-      ok: true,
-      changeScope,
-      message: `${streams.length} stream${streams.length === 1 ? '' : 's'} updated without interrupting listeners.`,
-      streams: getAdminStreams(),
-      sections: streamSections,
-    };
-  }
+    replacements.push(candidate);
+    return candidate;
+  });
+  const removed = previousStreams.filter(stream => !retained.has(stream));
+  const layoutChanged = JSON.stringify(streamSections) !== JSON.stringify(candidateSections)
+    || candidateStreams.some((candidate, i) => candidate.name !== previousStreams[i]?.name
+      || candidate.sectionId !== previousStreams[i]?.sectionId);
 
-  await closeUdpServers(previousStreams);
-
+  // Stage new ports before retiring the old ones. Only a reused port needs
+  // a temporary release, including address changes and port swaps.
+  const reusedPorts = new Set(replacements.map(stream => stream.udpPort));
+  const released = removed.filter(stream => reusedPorts.has(stream.udpPort));
+  let saving = false;
   try {
-    await bindUdpServers(candidateStreams);
-  } catch (err) {
-    await closeUdpServers(candidateStreams);
-    try {
-      await bindUdpServers(previousStreams);
-    } catch (rollbackError) {
-      logger.error('stream_reload_rollback_failed', { error: rollbackError.message });
-    }
-    safeUnlink(temporaryConfigPath);
-    const bindError = new Error(`${err.message}. The previous stream configuration was restored.`);
-    bindError.statusCode = 409;
-    throw bindError;
-  }
-
-  try {
+    await closeUdpServers(released);
+    await bindUdpServers(replacements);
+    saving = true;
     fs.renameSync(temporaryConfigPath, resolvedConfigPath);
   } catch (err) {
-    await closeUdpServers(candidateStreams);
-    await bindUdpServers(previousStreams);
+    await closeUdpServers(replacements);
     safeUnlink(temporaryConfigPath);
-    const saveError = new Error(`Could not save ${configPath}: ${err.message}`);
-    saveError.statusCode = 500;
-    throw saveError;
+    try {
+      await bindUdpServers(released);
+    } catch (rollbackError) {
+      logger.error('stream_reload_rollback_failed', { error: rollbackError.message });
+      const failure = new Error(`${err.message}. Could not restore UDP inputs: ${rollbackError.message}`);
+      failure.statusCode = 500;
+      throw failure;
+    }
+    const failure = new Error(`${err.message}. Previous runtime configuration retained. Check ${configPath} before restarting.`);
+    failure.statusCode = saving ? 500 : 409;
+    throw failure;
   }
 
-  notifyStructuralStreamChanges(previousStreams, candidateStreams);
-  lastHeardStore.apply(candidateStreams);
-  streams = candidateStreams;
+  if (changeScope === 'structural' || layoutChanged) {
+    notifyCatalogChange(candidateStreams, candidateSections);
+  }
+  for (const stream of removed) {
+    broadcastControlEvent(stream, {
+      type: 'streamUnavailable',
+      reason: candidateStreams.some(candidate => candidate.name === stream.name) ? 'configuration_changed' : 'removed',
+      stream: publicStreamState(stream),
+      redirectTo: appBasePath,
+    });
+  }
+  for (const [index, stream] of nextStreams.entries()) {
+    if (!retained.has(stream)) continue;
+    const { label, sectionId } = candidateStreams[index];
+    if (stream.label === label && stream.sectionId === sectionId) continue;
+    stream.label = label;
+    stream.sectionId = sectionId;
+    broadcastControlEvent(stream, { type: 'streamUpdated', stream: publicStreamState(stream) });
+  }
+  if (replacements.length) lastHeardStore.apply(replacements);
+  streams = nextStreams;
   streamSections = candidateSections;
   streamsByName.clear();
   for (const stream of streams) streamsByName.set(stream.name, stream);
-
-  for (const stream of previousStreams) closeStreamClients(stream);
-
-  logger.info('streams_reloaded', {
-    count: streams.length,
-    names: streams.map((stream) => stream.name).join(','),
-  });
+  for (const stream of removed) closeStreamClients(stream);
+  await closeUdpServers(removed);
+  logger.info('streams_reloaded', { count: streams.length, retained: retained.size, replaced: replacements.length });
   return {
     ok: true,
     changeScope,
-    message: `${streams.length} stream${streams.length === 1 ? '' : 's'} applied without restarting the server.`,
+    message: `${streams.length} stream(s) applied. ${retained.size} unchanged inputs kept online.`,
     streams: getAdminStreams(),
     sections: streamSections,
   };
@@ -939,37 +934,14 @@ function closeStreamClients(stream) {
   stream.listenerStats.clear();
 }
 
-function notifyStructuralStreamChanges(previousStreams, candidateStreams) {
-  const candidateByName = new Map(candidateStreams.map((stream) => [stream.name, stream]));
-  const catalog = candidateStreams.map(publicStreamState);
-
+function notifyCatalogChange(candidateStreams, sections) {
+  const event = { type: 'streamCatalogChanged', streams: candidateStreams.map(publicStreamState), sections };
   for (const socket of statusClients) {
-    if (!socket.destroyed) sendWsJson(socket, { type: 'streamCatalogChanged', streams: catalog });
+    if (!socket.destroyed) sendWsJson(socket, event);
   }
-
-  for (const stream of previousStreams) {
-    const candidate = candidateByName.get(stream.name);
-    const unavailable = !candidate || !hasSameStreamTransport(stream, candidate);
-    for (const socket of stream.controlClients.keys()) {
-      if (socket.destroyed) continue;
-      if (stream.monitorClients.has(socket)) {
-        sendWsJson(socket, {
-          type: 'streamCatalogChanged',
-          streams: catalog,
-        });
-      } else if (unavailable) {
-        sendWsJson(socket, {
-          type: 'streamUnavailable',
-          reason: candidate ? 'configuration_changed' : 'removed',
-          stream: publicStreamState(stream),
-          redirectTo: '/',
-        });
-      } else if (candidate.label !== stream.label) {
-        sendWsJson(socket, {
-          type: 'streamUpdated',
-          stream: publicStreamState(candidate),
-        });
-      }
+  for (const stream of streams) {
+    for (const socket of stream.monitorClients) {
+      if (!socket.destroyed) sendWsJson(socket, event);
     }
   }
 }
@@ -982,6 +954,7 @@ function broadcastControlEvent(stream, event) {
 
 function publicStreamState(stream) {
   return {
+    sectionId: stream.sectionId,
     name: stream.name,
     label: stream.label,
     sampleRate: stream.sampleRate,

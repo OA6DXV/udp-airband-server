@@ -10,8 +10,8 @@ function appWebSocketUrl(path) {
 const allStreams = streamData.streams || [];
 const selectedNames = new URLSearchParams(location.search).get('streams');
 const selectedSet = new Set(String(selectedNames || '').split(',').map((item) => item.trim()).filter(Boolean));
-const selectedStreams = allStreams.filter((stream) => selectedSet.has(stream.name));
-const streams = selectedStreams.length ? selectedStreams : allStreams.slice(0, 1);
+const streams = allStreams.filter((stream) => selectedSet.has(stream.name));
+const missingStreams = Array.from(selectedSet).filter(name => !streams.some(stream => stream.name === name));
 
 const container = document.getElementById('multiStreams');
 const activeUsersEl = document.getElementById('activeUsers');
@@ -46,6 +46,7 @@ const translations = {
     serverDisconnected: 'Connection to the server was lost. Reconnecting...',
     serverRestarted: 'The server restarted. This page reconnected; refresh if audio does not resume.',
     streamsUnavailableTitle: 'Streams updated',
+    missing: 'Unavailable frequencies',
     streamsUnavailableBody: 'One or more selected streams are no longer available with their previous configuration. Return to the home page to choose from the updated stream list.',
     returnToHome: 'Return to home',
     reload: 'Reload',
@@ -64,6 +65,7 @@ const translations = {
     serverDisconnected: 'Se perdio la conexion con el servidor. Reconectando...',
     serverRestarted: 'El servidor se reinicio. Esta pagina se reconecto; actualiza si el audio no vuelve.',
     streamsUnavailableTitle: 'Streams actualizados',
+    missing: 'Frecuencias no disponibles',
     streamsUnavailableBody: 'Uno o mas streams seleccionados ya no estan disponibles con su configuracion anterior. Regresa a la pagina principal para elegir desde la lista actualizada.',
     returnToHome: 'Volver al inicio',
     reload: 'Actualizar',
@@ -406,7 +408,7 @@ function showStreamsUnavailable() {
     return;
   }
   if (multiNoticeTitle) multiNoticeTitle.textContent = t('streamsUnavailableTitle');
-  if (multiNoticeBody) multiNoticeBody.textContent = t('streamsUnavailableBody');
+  if (multiNoticeBody) multiNoticeBody.textContent = t('streamsUnavailableBody') + missingNotice();
   if (multiStartButton) multiStartButton.textContent = t('returnToHome');
   multiStartOverlay.hidden = false;
 }
@@ -426,6 +428,10 @@ function updateClocks() {
   }).format(now);
 }
 
+function missingNotice() {
+  return missingStreams.length ? ' ' + t('missing') + ': ' + missingStreams.join(', ') : '';
+}
+
 function applyLanguage() {
   document.documentElement.lang = language;
   languageCode.textContent = language.toUpperCase();
@@ -437,7 +443,7 @@ function applyLanguage() {
   updateModeControls();
   if (!multiPlaybackRequested && !streamsUnavailable) {
     multiNoticeTitle.textContent = t('welcomeTitle');
-    multiNoticeBody.textContent = t('welcomeBody');
+    multiNoticeBody.textContent = t('welcomeBody') + missingNotice();
     multiStartButton.textContent = t('beginAudio');
   }
   if (serverNoticeEl && !serverNoticeEl.hidden) {
@@ -577,7 +583,7 @@ class MultiStreamPlayer {
     });
     this.controlWs.addEventListener('close', () => {
       this.controlOpen = false;
-      if (!streamsUnavailable) {
+      if (!streamsUnavailable && !this.unavailable) {
         showServerNotice('disconnected');
         setTimeout(() => this.connectControl(), 1000);
       }
@@ -593,7 +599,17 @@ class MultiStreamPlayer {
       } else if (message.type === 'streamUpdated') {
         this.applyStreamUpdate(message.stream);
       } else if (message.type === 'streamUnavailable') {
-        showStreamsUnavailable();
+        this.unavailable = true;
+        this.pause();
+        if (!missingStreams.includes(this.stream.name)) missingStreams.push(this.stream.name);
+        if (players.every(player => player.unavailable)) showStreamsUnavailable();
+        else {
+          const notice = document.createElement('p');
+          notice.textContent = t('missing') + ': ' + this.stream.label;
+          this.card.replaceWith(notice);
+          players = players.filter(player => player !== this);
+          updateMediaSessionMetadata();
+        }
       } else if (message.type === 'stats') {
         this.activeListeners = message.activeListeners || 0;
         this.lastHeardAt = message.lastHeardAt || 0;
@@ -615,6 +631,7 @@ class MultiStreamPlayer {
   }
 
   async startAudio() {
+    if (this.unavailable) return;
     this.stopRealtimeAudio();
     this.started = false;
     this.starting = true;
@@ -883,6 +900,11 @@ function t(key) {
 }
 
 function init() {
+  if (!streams.length) {
+    showStreamsUnavailable();
+    applyLanguage();
+    return;
+  }
   players = streams.map((stream) => new MultiStreamPlayer(stream));
   renderPlayers();
   applyLanguage();

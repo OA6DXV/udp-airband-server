@@ -269,11 +269,20 @@ async function run() {
     assert.strictEqual(invalidLayout.statusCode, 400);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), layoutOnly);
 
+    const existingAudio = new WebSocket(`ws://127.0.0.1:${publicPort}/test/audio?clientId=integration-updated-player`);
+    await new Promise((resolve, reject) => { existingAudio.onopen = resolve; existingAudio.onerror = reject; });
     const secondStream = { ...updated.streams[0], name: 'second', sectionId: section.id, udpPort: await reserveUdpPort() };
     await requestJson(adminPort, '/api/streams', {
       method: 'PUT',
       body: JSON.stringify({ sections: [section], streams: [...layoutOnly.streams, secondStream] }),
     });
+    let received = 0;
+    existingAudio.onmessage = () => { received++; };
+    await sendUdpFloat(updatedUdpPort);
+    await waitFor(() => received === 1);
+    assert.equal(updatedPlayer.socket.destroyed, false);
+    const list = await openControlWebSocket(publicPort, '/status');
+    assert.equal((await list.waitForMessage('listStatus')).streams.length, 2);
     const reorderPlayer = await openControlWebSocket(publicPort, '/test/control?clientId=reorder-player');
     await reorderPlayer.waitForMessage('config');
     const reordered = { sections: [section], streams: [secondStream, ...layoutOnly.streams] };
@@ -281,6 +290,10 @@ async function run() {
       method: 'PUT', body: JSON.stringify(reordered),
     });
     assert.strictEqual(reorderResponse.changeScope, 'none');
+    const changed = await list.waitForMessage('streamCatalogChanged');
+    assert.equal(changed.streams[0].name, 'second');
+    assert.equal(changed.streams[0].sectionId, section.id);
+    list.close();
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), reordered);
     assert.deepStrictEqual(reorderResponse.streams.map((stream) => stream.name), ['second', 'test']);
     assert.strictEqual(reorderPlayer.socket.destroyed, false);
@@ -310,9 +323,12 @@ async function run() {
       }),
     });
     assert.strictEqual(failedUpdate.statusCode, 409);
+    assert.equal(existingAudio.readyState, WebSocket.OPEN);
 
     await sendUdpFloat(updatedUdpPort);
     const rolledBackState = await requestJson(adminPort, '/api/state');
+    await waitFor(() => received === 2);
+    existingAudio.close();
     assert.strictEqual(rolledBackState.streams[0].udpPort, updatedUdpPort);
     assert.strictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')).streams[0].udpPort, updatedUdpPort);
 

@@ -90,4 +90,13 @@ assert.deepEqual(resolveMultiRoutes('/development/', '/development/multi'), expe
 assert.deepEqual(resolveMultiRoutes('/development', '/development/multi'), expectedMultiRoutes('/development/'));
 assert.deepEqual(resolveMultiRoutes('/', '/multi', 'http:'), expectedMultiRoutes('/', 'ws'));
 
+const selection = multiSource.match(/const allStreams =[\s\S]*?(?=const container =)/)[0];
+for (const [search, expected, missing] of [
+  ['', [], []], ['?streams=gone', [], ['gone']], ['?streams=gone,second', ['second'], ['gone']],
+]) {
+  const output = vm.runInNewContext(selection + '\n[streams.map(s => s.name), missingStreams]', {
+    location: { search }, URLSearchParams, streamData: { streams: [{ name: 'first' }, { name: 'second' }] },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(output)), [expected, missing]);
+}
 console.log('Client path tests passed');
