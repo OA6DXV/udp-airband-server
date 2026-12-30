@@ -38,7 +38,7 @@ function fixture(head) {
   socket.destroyed = false;
   socket.writes = [];
   socket.write = frame => { socket.writes.push(frame); return true; };
-  socket.end = () => { socket.ended = true; socket.emit('end'); };
+  socket.end = () => { socket.writableEnded = true; socket.ended = true; socket.emit('end'); };
   socket.destroy = () => {
     if (socket.destroyed) return;
     socket.destroyed = true;
@@ -60,6 +60,14 @@ function fixture(head) {
     disconnectCount: () => disconnected,
     stopped: () => stopped,
   };
+}
+
+// A closed browser process may send only a TCP FIN.
+{
+  const f = fixture();
+  f.socket.emit('end');
+  assert(f.socket.destroyed && f.stopped());
+  assert.strictEqual(f.disconnectCount(), 1);
 }
 
 // A fragmented close arriving in the HTTP upgrade head must be acknowledged,

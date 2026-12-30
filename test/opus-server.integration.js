@@ -167,6 +167,14 @@ async function main() {
     assert(/client_disconnected[^\n]*activeClients=0/.test(output), 'all browser close handshakes must release the global user count');
     assert(sockets.filter(socket => socket !== mirror).every(socket => socket.readyState === WebSocket.CLOSED), 'browser close must complete without waiting for a TCP timeout');
     assert.strictEqual(mirror.readyState, WebSocket.OPEN, 'an internal relay may remain connected while user count is zero');
+    const status = new WebSocket(`ws://127.0.0.1:${httpPort}/status`);
+    sockets.push(status);
+    const finalState = await new Promise((resolve, reject) => {
+      status.onmessage = e => resolve(JSON.parse(e.data));
+      status.onerror = reject;
+    });
+    assert.equal(finalState.activeUsers, 0, 'compressed audio subscriptions must be released on close');
+    status.close();
     const { DatabaseSync } = require('node:sqlite');
     const database = new DatabaseSync(path.join(directory, 'data', 'localdb.sqlite'), { readOnly: true });
     try {

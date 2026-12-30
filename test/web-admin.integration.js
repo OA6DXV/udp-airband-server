@@ -288,6 +288,10 @@ async function run() {
     const sameBrowser = await openControlWebSocket(publicPort, '/second/audio?clientId=integration-updated-player');
     const duplicate = await openControlWebSocket(publicPort, '/second/audio?clientId=second-listener');
     duplicate.close();
+    const abandoned = await openControlWebSocket(publicPort, '/second/adpcm?clientId=abandoned-audio');
+    abandoned.socket.end();
+    await waitFor(async () => (await requestJson(adminPort, '/api/state')).activeListeners === 2);
+    assert(abandoned.socket.destroyed || abandoned.socket.readableEnded);
     const reopened = await openControlWebSocket(publicPort, '/status');
     const snapshot = await reopened.waitForMessage('listStatus');
     assert.equal(snapshot.activeUsers, 2);
