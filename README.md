@@ -1,4 +1,4 @@
-# UDP Airband Server
+# UDP Airband Server v3.0
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/OA6DXV/udp-airband-server)
 
 [Documento en espanol aqui](README.es.md)
@@ -25,12 +25,40 @@ The useful part of this approach is latency and simplicity. RTLSDR-Airband can k
 
 ## Installation
 
-Build from the root of the `go-port` checkout with Go 1.25 or newer, CGO and a C compiler. On Debian or Ubuntu, install the build tools and Opus runtime.
+### Linux binaries
+
+Choose the package for the operating system. On Debian and Raspberry Pi OS, check `dpkg --print-architecture`, even with a 64-bit kernel.
+
+| System | Package |
+|---|---|
+| 64-bit PC or VPS | `amd64` |
+| 64-bit ARM | `arm64` |
+| 32-bit ARM hard float, ARMv7 or later | `armhf` |
+
+Packages are built on Debian 12 and require matching glibc and `libopus0`. ARMv6 is outside the ARMHF target. Download your archive and `SHA256SUMS` from the build artifacts. In a new directory run
+
+```bash
+sudo apt install libopus0
+arch=$(dpkg --print-architecture)
+name=udp-airband-server-v3.0-linux-$arch
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf "$name.tar.gz"
+cd "$name"
+./bin/udp-airband-server --version
+cp -n streams.example.json streams.json
+./bin/udp-airband-server
+```
+
+Before upgrading from v2.0, stop the service and back up `server.conf`, `streams.json` and `data/`. Keep their paths, owner and permissions. Replace the Node.js command in the service with the binary path. Run one instance per database and set of ports.
+
+### Build from source
+
+Use Go 1.25 or newer, CGO and a C compiler. From the project root run
 
 ```bash
 sudo apt install build-essential libopus0
 make build
-cp streams.example.json streams.json
+cp -n streams.example.json streams.json
 ./bin/udp-airband-server
 ```
 
@@ -38,7 +66,7 @@ Review `server.conf` and `streams.json` after the first run. The process exits a
 
 The binary embeds SQLite, the player, AudioWorklets, Web Admin and ALTCHA. To run it on a compatible Linux host, install `libopus0` and copy the binary. Use the same working directory or specify `--server-config`, `--config` and `--data-dir`. Relative paths start in the working directory by default. SQLite paths are relative to the data directory. Stop the previous server before reusing its ports or files.
 
-Run `make test` for Go checks. The original Node.js implementation remains available for comparison. Only these optional checks require Node.js 22.13 or newer, Python 3 and the native build tools. Run `npm ci` followed by `make verify` to compare codecs and test the Go binary against the existing clients. Use `npm run start:node` to run the reference separately.
+`make test` runs Go tests. `make verify` adds the race detector and browser and integration tests with Node.js 22.13 or later. The server runs without Node.js or npm. To cross-build all three packages on Debian 12 AMD64, install the dependencies from the `linux` job in [.github/workflows/test.yml](.github/workflows/test.yml) and run `make release`. Archives and SHA-256 checksums appear in `dist/`.
 
 ## Server Configuration
 
@@ -267,7 +295,7 @@ Use `debug` in the config only if you really want persistent debug logs in `jour
 ./bin/udp-airband-server -D --server-config server.conf --config streams.json
 ```
 
-When `-D` is active, the server logs native Opus encoder lifecycle events and detailed diagnostics. `-D` enables timestamps and colors for manual terminal runs.
+`-D` logs WebSocket connections and closures by profile, saturated queues and Opus encoder lifecycle events. It also enables timestamps and colors.
 
 ## Web Admin
 
@@ -323,7 +351,7 @@ If you use the protected environment file, add it to the `systemd` service:
 
 ```ini
 [Service]
-EnvironmentFile=/etc/udp-airband-admin.env
+EnvironmentFile=-/etc/udp-airband-admin.env
 ```
 
 The complete list of supported authentication settings and safe defaults is in [`.env.example`](.env.example). Both secrets must contain at least 32 bytes and must be different. Startup fails while Web Admin is enabled if secrets, rate limits, ALTCHA parameters, or trusted-proxy ranges are unsafe. The default session lasts 8 hours with a 30-minute inactivity timeout. These limits can be set with `session_ttl_seconds` and `session_idle_seconds` under `[admin]` in `server.conf`; the matching environment variables override the file when present. Login limits are 20 attempts per IP and 15 per account in 15 minutes. Challenge generation is limited to 10 per IP and 10 per account per minute. Responses over those limits use HTTP `429` and `Retry-After`.
@@ -382,7 +410,7 @@ The restart button sends the process a graceful termination signal after confirm
 [Service]
 WorkingDirectory=/opt/udp-airband-server
 ExecStart=/opt/udp-airband-server/bin/udp-airband-server --webserver 8584
-EnvironmentFile=/etc/udp-airband-admin.env
+EnvironmentFile=-/etc/udp-airband-admin.env
 User=airband
 Group=airband
 Restart=always

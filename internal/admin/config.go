@@ -168,7 +168,7 @@ func normalize(name string) string {
 	return name
 }
 
-// Encoded hashes must remain readable by both the Go and Node CLIs.
+// Keep the v2 scrypt format and cost for existing accounts.
 func hashPassword(password string) (string, error) {
 	if len(password) == 0 || len(password) > 1024 {
 		return "", errors.New("Password must be between 1 and 1024 UTF-8 bytes.")
@@ -178,8 +178,12 @@ func hashPassword(password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return encodePasswordHash(salt, derived), nil
+}
+
+func encodePasswordHash(salt, derived []byte) string {
 	encode := base64.RawURLEncoding.EncodeToString
-	return "scrypt$ln=17,r=8,p=1$" + encode(salt) + "$" + encode(derived), nil
+	return "scrypt$ln=17,r=8,p=1$" + encode(salt) + "$" + encode(derived)
 }
 
 func verifyPassword(password, encoded string) bool {

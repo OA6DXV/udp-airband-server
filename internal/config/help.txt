@@ -5,6 +5,7 @@ Usage:
   udp-airband-server --export-stream-layout --config PATH --sqlite-file PATH
 
 Core options:
+  --version                     Print the version and exit.
   --help, -h                    Show this help and exit.
   -D                            Enable debug logging, timestamps, colors, and encoder output.
   --server-config PATH          Server configuration file. Default: server.conf.

@@ -3,12 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const { loadStreamsFromConfig, renderMultiStreamPage, renderStreamList } = require('../lib/streams');
-const streamConfig = { name: 'test', udpPort: 9000, sampleRate: 8000, channels: 1 };
-assert.equal(loadStreamsFromConfig({ streams: [streamConfig] }, { defaultUdpHost: '0.0.0.0' })[0].sectionId, '');
-assert.equal(loadStreamsFromConfig({ sections: [{ id: 'receiver', name: 'Receiver' }], streams: [{ ...streamConfig, sectionId: 'receiver' }] }, {})[0].sectionId, 'receiver');
-assert.throws(() => loadStreamsFromConfig({ sections: [], streams: [{ ...streamConfig, sectionId: 'missing' }] }, {}), /Unknown section/);
-assert.throws(() => loadStreamsFromConfig({ sections: [{ id: 'a', name: 'Receiver' }, { id: 'a', name: 'Other' }], streams: [streamConfig] }, {}), /Duplicate section ID/);
 const single = fs.readFileSync(path.join(__dirname, '../assets/app.js'), 'utf8');
 const multi = fs.readFileSync(path.join(__dirname, '../assets/multi.js'), 'utf8');
 for (const source of [single, multi]) {
@@ -18,7 +12,7 @@ for (const source of [single, multi]) {
 }
 assert(single.includes("startButton.classList.toggle('audio-start-prompt', !audioStarted)"));
 assert(multi.includes("this.startButton.classList.toggle('audio-start-prompt', !this.started)"));
-const html = renderMultiStreamPage([]);
+const html = fs.readFileSync(path.join(__dirname, '../web/multi.html'), 'utf8');
 assert(!html.includes('multiPlayButton'));
 assert(html.includes('id="multiStartOverlay" class="multi-start-overlay">'));
 assert(html.includes('id="multiStartButton" class="multi-start-button" type="button">Start Audio'));
@@ -44,12 +38,8 @@ assert.equal(mixedPlayers[0].mode, 'opus');
 assert.equal(mixedPlayers[0].stops, 1, 'global Normal must update independently changed streams even when the last global choice was Normal');
 assert.equal(mixedPlayers[1].stops, 0, 'unchanged streams must not restart');
 assert.equal(starts, 1);
-const sectionedList = renderStreamList([
-  { name: 'cuz-twr', label: 'Cusco TWR', sampleRate: 8000, channels: 1, sectionId: 'cusco' },
-  { name: 'cuz-gnd', label: 'Cusco GND', sampleRate: 8000, channels: 1, sectionId: 'cusco' },
-], { basePath: '/development/', sections: [{ id: 'cusco', name: 'Cusco' }] });
+const sectionedList = fs.readFileSync(path.join(__dirname, '../web/list.html'), 'utf8');
 assert(sectionedList.includes('<legend><button class="section-multistream"'), 'section title should be a multistream button');
-assert(sectionedList.includes('data-section-streams="[&quot;cuz-twr&quot;,&quot;cuz-gnd&quot;]"'), 'section button should include all its streams in display order');
 assert(sectionedList.includes('<svg class="section-play-icon" aria-hidden="true"'), 'section play icon should be decorative for accessibility');
 assert(sectionedList.includes("location.href = new URL('multi?streams=' + query, document.baseURI).href"), 'section button should use the base path when opening multistream');
 assert(sectionedList.includes("startSectionMulti: 'Iniciar multistream con todos los streams de esta sección'"), 'section button accessible label should be localized');

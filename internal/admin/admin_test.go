@@ -99,6 +99,11 @@ func TestAdminFlow(t *testing.T) {
 	})
 	must(t, err)
 	defer h.Close()
+	unknown, err := h.lookup("absent")
+	must(t, err)
+	if unknown.enabled || !strings.HasPrefix(unknown.hash, "scrypt$ln=17,r=8,p=1$") || len(unknown.hash) != len(fixtureHash) {
+		t.Fatal("invalid dummy verification parameters")
+	}
 	if !h.SetupRequired() {
 		t.Fatal("missing initial setup")
 	}

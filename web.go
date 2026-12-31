@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-//go:embed index.html assets admin web package.json
+//go:embed index.html assets admin web VERSION
 var files embed.FS
 
 func read(name string) string {
@@ -23,13 +23,7 @@ func read(name string) string {
 	return string(b)
 }
 
-var version = func() string {
-	var pkg struct{ Version string }
-	if err := json.Unmarshal([]byte(read("package.json")), &pkg); err != nil {
-		panic(err)
-	}
-	return pkg.Version
-}()
+var version = strings.TrimSpace(read("VERSION"))
 
 // The templates reuse the original browser scripts verbatim. Dynamic labels
 // and section names are escaped, paths are validated, and json.Marshal

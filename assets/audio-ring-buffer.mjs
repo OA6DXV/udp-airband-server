@@ -57,6 +57,7 @@ export class MonoPcmRingBuffer {
     this.startDelay = 0;
     this.idleSeconds = Infinity;
     this.aboveLimitSeconds = 0;
+    this.recoveryFrames = 0;
     this.lastCorrection = 0;
   }
 
@@ -100,7 +101,11 @@ export class MonoPcmRingBuffer {
     if (this.configured && !this.started && !this.availableFrames()) {
       // After a brief network stall the next packets may arrive together.
       // Rebuffering on every stall compounds latency and can overflow the queue.
-      this.startDelay = this.idleSeconds < 0.2 ? 0 : this.targetFrames / this.inputSampleRate;
+      const shortStall = this.idleSeconds < 0.2;
+      this.startDelay = shortStall ? 0 : this.targetFrames / this.inputSampleRate;
+      // A delayed UDP batch can empty the queue on every cycle when the
+      // previous one was consumed too quickly. Recover while playing.
+      this.recoveryFrames = shortStall ? Math.min(this.targetFrames * 0.35, this.inputSampleRate * 0.035) : 0;
     }
   }
 
@@ -127,7 +132,8 @@ export class MonoPcmRingBuffer {
     } else {
       this.aboveLimitSeconds = 0;
     }
-    const errorRatio = (this.availableFrames() - this.targetFrames) / Math.max(1, this.targetFrames);
+    const target = this.targetFrames + this.recoveryFrames;
+    const errorRatio = (this.availableFrames() - target) / this.targetFrames;
     this.lastCorrection = clamp(errorRatio * 0.0015, -this.maxDrift, this.maxDrift);
     const step = this.inputSampleRate / outputSampleRate * (1 + this.lastCorrection);
     for (let index = offset; index < outputs[0].length; index += 1) {

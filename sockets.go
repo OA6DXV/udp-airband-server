@@ -47,7 +47,7 @@ type visitor struct {
 }
 type peer struct {
 	conn              *websocket.Conn
-	mode, id          string
+	mode, id, stream  string
 	monitor, internal bool
 	track             *listener
 	unsubscribe       func()
@@ -75,6 +75,7 @@ func (p *peer) json(v any) {
 }
 func (p *peer) enqueue(b []byte) bool {
 	if b == nil || p.pending.Add(int64(len(b))) > 1<<20 {
+		logf("debug", "client_backpressure stream=%s mode=%s pendingBytes=%d", p.stream, p.mode, p.pending.Load())
 		p.stop()
 		return false
 	}
@@ -87,6 +88,7 @@ func (p *peer) enqueue(b []byte) bool {
 		}
 		return true
 	default:
+		logf("debug", "client_queue_full stream=%s mode=%s packets=%d", p.stream, p.mode, len(p.queue))
 		p.stop()
 		return false
 	}
@@ -143,6 +145,7 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, path string) {
 			mode = "raw"
 		case "control", "adpcm", "opus-live":
 		default:
+			logf("debug", "websocket_rejected reason=unknown_profile")
 			http.NotFound(w, r)
 			return
 		}
@@ -151,6 +154,7 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, path string) {
 	t := s.names[name]
 	if s.closing || (mode != "status" && t == nil) {
 		s.mu.Unlock()
+		logf("debug", "websocket_rejected reason=stream_unavailable mode=%s", mode)
 		http.NotFound(w, r)
 		return
 	}
@@ -203,6 +207,8 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, path string) {
 	s.wg.Add(1)
 	s.mu.Unlock()
 	defer s.wg.Done()
+	started := time.Now()
+	logf("debug", "websocket_open stream=%s mode=%s internal=%t monitor=%t", name, mode, p.internal, p.monitor)
 	conn.SetReadLimit(65536)
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(60 * time.Second)) })
@@ -212,6 +218,11 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, path string) {
 			break
 		}
 	}
+	code := 0
+	if closeErr, ok := err.(*websocket.CloseError); ok {
+		code = closeErr.Code
+	}
+	logf("debug", "websocket_close stream=%s mode=%s code=%d durationMs=%d pendingBytes=%d", name, mode, code, time.Since(started).Milliseconds(), p.pending.Load())
 	p.stop()
 	if p.unsubscribe != nil {
 		p.unsubscribe()

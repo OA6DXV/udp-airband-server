@@ -40,6 +40,10 @@ func confirm(question string) bool {
 
 func run(argv []string) error {
 	args := config.Parse(argv)
+	if args.Has("version") {
+		fmt.Println(version)
+		return nil
+	}
 	if args.Has("help") {
 		fmt.Printf("UDP Airband Server %s\n%s", version, config.Help)
 		return nil

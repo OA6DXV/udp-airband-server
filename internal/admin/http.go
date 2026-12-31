@@ -56,10 +56,9 @@ func New(o Options) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	dummy, err := hashPassword(token(32))
-	if err != nil {
-		return nil, err
-	}
+	// Unknown users still pay the full verification cost at login. A random
+	// comparison value avoids running a 128 MiB scrypt operation at boot.
+	dummy := encodePasswordHash(randomBytes(16), randomBytes(32))
 	h := &Handler{Options: o, trust: trust, cfg: cfg, dummyHash: dummy, stop: make(chan struct{}), done: make(chan struct{})}
 	if err = h.cleanup(); err != nil {
 		return nil, err

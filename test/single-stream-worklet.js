@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { encodeAdpcmFrames } = require('../lib/compressed/adpcm');
 const source = fs.readFileSync(path.join(__dirname, '../assets/app.js'), 'utf8');
 
 function functions(names) {
@@ -97,9 +96,8 @@ async function main() {
   assert.equal(metadata.artwork[0].src, 'https://example/assets/tower.png');
   assert.equal(metadata.artwork[0].type, 'image/png');
   assert.equal(metadata.artwork[0].sizes, '256x256');
-  const pcm = Buffer.alloc(160 * 4);
-  for (let i = 0; i < 160; i++) pcm.writeFloatLE(Math.sin(i * .3) * .2, i * 4);
-  const packet = Uint8Array.from(encodeAdpcmFrames({ sampleRate: 8000, channels: 1, adpcmSequence: 0 }, pcm, 20)[0]).buffer;
+  // Reference v2 ADP1 packet with 160 mono frames at 8 kHz.
+  const packet = Uint8Array.from(fs.readFileSync(path.join(__dirname, 'mono-8k.adp'))).buffer;
   player.adpcmWs.receive(packet);
   const worklet = player.opusRealtimeWorkletNode;
   assert.equal(worklet.messages.find(message => message.type === 'configure').inputSampleRate, 8000);
