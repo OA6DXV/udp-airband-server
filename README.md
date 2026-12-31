@@ -45,6 +45,19 @@ Copy the example stream configuration:
 cp streams.example.json streams.json
 ```
 
+## Experimental Go audio backend
+
+This branch keeps the player, admin interface, routes and configuration files unchanged. Go receives UDP, validates mono and stereo frames, measures peaks and encodes Normal (ADPCM) once per subscribed stream. RAW preserves the original bytes. Node.js handles HTTP, WebSocket, SQLite, Web Admin and Low Data (libopus).
+
+With Go 1.22 or later on PATH, run the following after `npm ci`. Rebuild after changing Go code or reinstalling dependencies.
+
+```bash
+npm run build:go
+npm run start:go -- --http-host 127.0.0.1 --udp-host 127.0.0.1
+```
+
+For local testing, also check any explicit stream addresses in `streams.json` and the admin host in `server.conf`. These have their own settings. The Go process communicates with Node over standard input and output. A worker failure stops the server with an error. Use `npm start` for the original backend or `npm run test:go` to build, check audio parity and run the suite with Go.
+
 ## Server Configuration
 
 `server.conf` controls how this web server listens and where it loads the stream list from. If the file is missing, the server generates it from an internal default template at startup:

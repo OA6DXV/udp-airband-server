@@ -6,6 +6,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build:go": "go build -buildvcs=false -o build/airband-media ./cmd/airband-media",
+    "start:go": "UDP_AIRBAND_BACKEND=go node server.js",
+    "test:go": "npm run build:go && go test -buildvcs=false ./... && node test/go-media.integration.js && UDP_AIRBAND_BACKEND=go npm test",
     "install": "node-gyp rebuild",
     "admin:setup": "node tools/create-admin.js",
     "check": "node --check server.js",

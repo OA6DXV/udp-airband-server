@@ -45,6 +45,19 @@ Copia la configuracion de streams de ejemplo:
 cp streams.example.json streams.json
 ```
 
+## Backend de audio en Go (experimental)
+
+Esta rama conserva el reproductor, el panel, las rutas y los archivos de configuración. Go recibe UDP, valida las muestras mono o estéreo, calcula el nivel y codifica Normal (ADPCM) una vez por stream con oyentes. RAW conserva los bytes originales. Node.js gestiona HTTP, WebSocket, SQLite, Web Admin y Low Data (libopus).
+
+Con Go 1.22 o posterior en el PATH, ejecuta estos comandos después de `npm ci`. Repite la compilación al cambiar el código Go o reinstalar las dependencias.
+
+```bash
+npm run build:go
+npm run start:go -- --http-host 127.0.0.1 --udp-host 127.0.0.1
+```
+
+Para pruebas locales, comprueba también las direcciones explícitas de cada stream en `streams.json` y del panel en `server.conf`. Estas tienen sus propios ajustes. El proceso Go se comunica con Node por entrada y salida estándar. Si falla, el servidor termina con error. Usa `npm start` para iniciar el backend original o `npm run test:go` para compilar, comprobar la equivalencia del audio y ejecutar las pruebas con Go.
+
 ## Configuracion Del Servidor
 
 `server.conf` controla como escucha este servidor web y desde donde carga la lista de streams. Si el archivo no existe, el servidor lo genera al iniciar desde una plantilla predeterminada interna:

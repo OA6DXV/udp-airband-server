@@ -111,6 +111,8 @@ const debugEnabled = Boolean(args.debug);
 const logTimestamps = parseBoolean(args.logTimestamps !== undefined ? args.logTimestamps : (debugEnabled ? true : getSetting(serverConfig, 'logging.timestamps', false)));
 const logColors = parseBoolean(args.logColors !== undefined ? args.logColors : (debugEnabled ? true : getSetting(serverConfig, 'logging.colors', false)));
 const logger = createLogger({ debug: debugEnabled, level: logLevel, timestamps: logTimestamps, colors: logColors });
+const backend = process.env.UDP_AIRBAND_BACKEND || 'node';
+if (!['node', 'go'].includes(backend)) fatal('UDP_AIRBAND_BACKEND must be node or go');
 const runtimeMode = detectRuntimeMode();
 if (args.generateCert) {
   try {
@@ -312,6 +314,8 @@ const webProtocol = tlsEnabled ? 'https' : 'http';
 const webServer = tlsEnabled
   ? https.createServer(tlsOptions, handleHttpRequest)
   : http.createServer(handleHttpRequest);
+const goMedia = backend === 'go' ? require('./lib/go-media').createGoMedia(fatal) : null;
+if (goMedia) logger.info('media_backend', { backend });
 let webAdmin = null;
 let adminAuth = null;
 
@@ -336,11 +340,11 @@ function bindUdpServers(items, logStartup = false) {
 
 function bindUdpServer(stream, logStartup) {
   return new Promise((resolve, reject) => {
-    const udpServer = dgram.createSocket('udp4');
+    const udpServer = goMedia ? goMedia.createSocket(stream) : dgram.createSocket('udp4');
     stream.udpServer = udpServer;
 
-    udpServer.on('message', (msg) => {
-      if (stream.udpServer === udpServer && streamsByName.get(stream.name) === stream) handleUdpMessage(stream, msg);
+    udpServer.on('message', (msg, info) => {
+      if (stream.udpServer === udpServer && streamsByName.get(stream.name) === stream) handleUdpMessage(stream, msg, goMedia ? info : null);
     });
     const onBindError = (err) => {
       udpServer.removeListener('error', onBindError);
@@ -356,7 +360,7 @@ function bindUdpServer(stream, logStartup) {
   });
 }
 
-function handleUdpMessage(stream, msg) {
+function handleUdpMessage(stream, msg, media) {
   if (msg.length === 0 || msg.length % (Float32Array.BYTES_PER_ELEMENT * stream.channels) !== 0) {
     return;
   }
@@ -365,7 +369,7 @@ function handleUdpMessage(stream, msg) {
   stream.byteCount += msg.length;
   stream.lastUdpAt = Date.now();
   lastHeardStore.record(stream.name, stream.lastUdpAt);
-  stream.levelPeak = Math.max(stream.levelPeak * 0.75, peakOfFloatPcm(msg));
+  stream.levelPeak = Math.max(stream.levelPeak * 0.75, media?.peak ?? peakOfFloatPcm(msg));
   stream.levelPeakAt = stream.lastUdpAt;
 
   for (const [client, clientId] of stream.rawClients) {
@@ -379,7 +383,7 @@ function handleUdpMessage(stream, msg) {
     if (!client.internalAudioRelay) addListenerBytes(stream, clientId, 'raw', msg.length);
   }
 
-  compressed.writeStreamInput(stream, msg);
+  compressed.writeStreamInput(stream, msg, media?.frames);
 }
 
 function handleHttpRequest(req, res) {
