@@ -22,6 +22,7 @@ type Options struct {
 	DB                      *sql.DB
 	Assets                  fs.FS
 	Version, DataDir        string
+	InstanceID              string
 	Secure                  bool
 	SessionTTL, SessionIdle int
 	State                   func() any
@@ -240,7 +241,7 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) error {
 	case "PUT /api/streams", "POST /api/streams/reload":
 		return h.streams(w, r, s)
 	case "POST /api/restart":
-		respond(w, 202, object{"ok": true, "message": "Restart requested."})
+		respond(w, 202, object{"ok": true, "message": "Restart requested.", "serverInstanceId": h.InstanceID})
 		time.AfterFunc(150*time.Millisecond, h.Restart)
 	default:
 		respond(w, 404, object{"error": "Not found."})

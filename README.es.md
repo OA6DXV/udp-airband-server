@@ -1,4 +1,4 @@
-# UDP Airband Server v3.0
+# UDP Airband Server v3.1
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/OA6DXV/udp-airband-server)
 
 [English document here](README.md)
@@ -40,7 +40,7 @@ Los paquetes se compilan con Debian 12 y requieren glibc y `libopus0` de la mism
 ```bash
 sudo apt install libopus0
 arch=$(dpkg --print-architecture)
-name=udp-airband-server-v3.0-linux-$arch
+name=udp-airband-server-v3.1-linux-$arch
 sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -405,6 +405,8 @@ Para actualizar desde una version que guardaba la organizacion en SQLite, export
 Al aplicar cambios se valida la configuracion completa y se actualiza `streams.json` de forma atomica. El boton amarillo **Reload streams** vuelve a leer los cambios hechos directamente en el archivo y los aplica con la misma validacion y restauracion ante errores. Los cambios de orden, secciones o nombres visibles conservan los listeners y encoders actuales. Agregar o eliminar un stream conserva las sesiones y los codificadores de las demás frecuencias. Los cambios de ruta o de entrada notifican a los oyentes afectados. Comprueba las ediciones manuales del archivo antes de reiniciar si falla una recarga. Si no se puede abrir un puerto UDP nuevo, se restaura la configuracion anterior en ejecucion sin reemplazar el archivo con la propuesta fallida.
 
 La grafica de usuarios conectados utiliza el contador interno de clientes unicos del servidor en lugar de analizar logs. Las muestras de un minuto se conservan durante 12 horas en SQLite.
+
+Después de solicitar un reinicio, Web Admin comprueba el estado del servidor automáticamente. Cuando responde un proceso nuevo, el panel confirma el reinicio junto al botón. Si el servidor sigue sin responder después de 15 segundos, el panel avisa de la demora y continúa comprobando el estado. Puedes dejar la página abierta.
 
 El boton de reinicio envia una senal de cierre controlado despues de pedir confirmacion. Web Admin detecta `systemd` mediante el entorno de ejecucion y avisa si el servicio debe configurarse para reinicio automatico o si el proceso iniciado en consola tendra que arrancarse manualmente. Una unidad de `systemd` debe incluir, por ejemplo:
 

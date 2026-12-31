@@ -97,7 +97,8 @@ async function run() {
     assert.strictEqual(altchaWorker.statusCode, 200);
     assert.match(altchaWorker.body, /onmessage/);
     await loginTestAdmin(adminPort, true);
-    await waitFor(() => requestJson(adminPort, '/api/state'));
+    const initialState = await waitFor(() => requestJson(adminPort, '/api/state'));
+    assert.ok(initialState.serverInstanceId);
     await waitFor(() => output.includes('webadmin_config_override') && output.includes('priority=command-line'));
     assert.doesNotMatch(output, /Legacy JSON runtime data was detected/);
     assert.match(output, /webadmin_config_override source=--webserver/);
@@ -328,6 +329,11 @@ async function run() {
     assert.strictEqual(rolledBackState.streams[0].udpPort, updatedUdpPort);
     assert.strictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')).streams[0].udpPort, updatedUdpPort);
 
+    assert.equal(rolledBackState.serverInstanceId, initialState.serverInstanceId);
+    const restart = await request(adminPort, '/api/restart', { method: 'POST' });
+    assert.equal(restart.statusCode, 202);
+    assert.equal(JSON.parse(restart.body).serverInstanceId, initialState.serverInstanceId);
+    await waitFor(() => child.exitCode === 0);
     console.log('web admin integration test passed');
   } catch (err) {
     err.message = `${err.message}\nServer output:\n${output}`;
@@ -335,7 +341,7 @@ async function run() {
   } finally {
     occupiedSocket.close();
     child.kill('SIGTERM');
-    await Promise.race([
+    if (child.exitCode === null) await Promise.race([
       new Promise((resolve) => child.once('exit', resolve)),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ]);

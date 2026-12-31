@@ -14,6 +14,7 @@ const messageEl = document.getElementById('message');
 const dirtyStateEl = document.getElementById('dirtyState');
 const reloadButton = document.getElementById('reloadStreams');
 const restartButton = document.getElementById('restartServer');
+const restartMessage = document.getElementById('restartMessage');
 const restartDialog = document.getElementById('restartDialog');
 const restartDialogTitle = document.getElementById('restartDialogTitle');
 const restartWarning = document.getElementById('restartWarning');
@@ -102,7 +103,7 @@ const translations = {
     restartTitle: 'Restart server?',
     shutdownTitle: 'Shut down server?',
     shutdownServer: 'Shut down server',
-    systemdRestartWarning: 'Are you sure you want to restart the server? Current listeners will disconnect. Make sure the systemd service is configured for automatic restart, such as Restart=on-failure or Restart=always.',
+    systemdRestartWarning: 'Are you sure you want to restart the server? Current listeners will disconnect. For automatic restart after a clean exit, configure systemd with Restart=always.',
     consoleShutdownWarning: 'Are you sure you want to shut down the server? It is running directly from a console, so this will terminate the process and it must be started again manually.',
     unknownRestartWarning: 'Are you sure you want to restart the server? No systemd service was detected, so this may terminate the process and require it to be started again manually.',
     unsavedWarning: ' Unsaved stream edits will be discarded.',
@@ -113,6 +114,9 @@ const translations = {
     restartRequested: 'Restart requested. Waiting for the server...',
     statusChecking: 'Checking server status',
     statusOnline: 'Server online',
+    restartComplete: 'Restart complete. The server is back online.',
+    restartDelayed: 'The server is taking longer than expected. Checking automatically…',
+    restartUnconfirmed: 'Restart not confirmed. The previous server process is still responding.',
     statusRestarting: 'Server restarting',
     statusOffline: 'Server offline',
     requestFailed: 'Request failed ({status}).',
@@ -186,7 +190,7 @@ const translations = {
     restartTitle: '¿Reiniciar servidor?',
     shutdownTitle: '¿Apagar servidor?',
     shutdownServer: 'Apagar servidor',
-    systemdRestartWarning: '¿Estás seguro de reiniciar el servidor? Los listeners actuales se desconectarán. Asegúrate de que el servicio systemd tenga reinicio automático, por ejemplo Restart=on-failure o Restart=always.',
+    systemdRestartWarning: '¿Estás seguro de reiniciar el servidor? Los listeners actuales se desconectarán. Para que el servicio se reinicie después de un cierre normal, configura Restart=always en systemd.',
     consoleShutdownWarning: '¿Estás seguro de apagar el servidor? Se está ejecutando directamente desde una consola, por lo que el proceso terminará y deberá iniciarse otra vez manualmente.',
     unknownRestartWarning: '¿Estás seguro de reiniciar el servidor? No se detectó un servicio systemd, por lo que el proceso puede terminar y requerir un inicio manual.',
     unsavedWarning: ' Los cambios de streams sin guardar se descartarán.',
@@ -197,6 +201,9 @@ const translations = {
     restartRequested: 'Reinicio solicitado. Esperando al servidor...',
     statusChecking: 'Comprobando estado del servidor',
     statusOnline: 'Servidor en línea',
+    restartComplete: 'Reinicio completado. El servidor está de nuevo en línea.',
+    restartDelayed: 'El servidor tarda en responder. Seguimos comprobando su estado…',
+    restartUnconfirmed: 'No se pudo confirmar el reinicio. El proceso anterior sigue respondiendo.',
     statusRestarting: 'Servidor reiniciando',
     statusOffline: 'Servidor fuera de línea',
     requestFailed: 'La solicitud falló ({status}).',
@@ -206,6 +213,8 @@ const translations = {
 
 let dirty = false;
 let refreshTimer = null;
+let serverInstanceId = '';
+let restartFrom = '';
 let restartTimeout = null;
 let runtimeMode = 'unknown';
 let serverState = 'checking';
@@ -305,6 +314,7 @@ document.addEventListener('selectstart', (event) => {
 window.addEventListener('blur', cancelPointerReorder);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelPointerReorder();
+  else if (restartFrom && !operationBusy) loadState(false);
 });
 sectionsEl.addEventListener('keydown', handleSectionReorderKey);
 sectionsEl.addEventListener('input', (event) => {
@@ -350,11 +360,23 @@ async function logout() {
 }
 
 async function loadState(renderStreams) {
-  if (stateRequestInFlight) return false;
+  if (stateRequestInFlight || (restartFrom && operationBusy)) return false;
   stateRequestInFlight = true;
   clearTimeout(refreshTimer);
+  const expectedRestart = restartFrom;
   try {
-    const state = await request('/api/state');
+    const state = await request('/api/state', { signal: AbortSignal.timeout?.(5000) });
+    // Discard a poll that started before the restart request.
+    if (expectedRestart !== restartFrom) {
+      scheduleStateRefresh(RECOVERY_REFRESH_MS);
+      return false;
+    }
+    if (!state.serverInstanceId || !Array.isArray(state.streams)) throw new Error('Invalid server state');
+    if (restartFrom && state.serverInstanceId === restartFrom && restartTimeout !== null) {
+      scheduleStateRefresh(RECOVERY_REFRESH_MS);
+      return false;
+    }
+    serverInstanceId = state.serverInstanceId;
     softwareVersion = state.version;
     versionEl.textContent = softwareVersion;
     document.getElementById('activeUsers').textContent = `${state.activeListeners} / ${state.activeUsers}`;
@@ -364,10 +386,16 @@ async function loadState(renderStreams) {
     runtimeMode = state.runtimeMode || 'unknown';
     updateRuntimeSummary();
     setServerState('online');
-    clearRestartTimeout();
+    if (restartFrom) {
+      clearTimeout(restartTimeout);
+      restartTimeout = null;
+      if (serverInstanceId === restartFrom) showRestartMessage('restartUnconfirmed', 'error');
+      else showRestartMessage('restartComplete', 'success');
+      restartFrom = '';
+    }
     savedStreams = state.streams.map((stream) => ({ ...stream }));
     savedSections = (state.sections || []).map((section) => ({ ...section }));
-    if (renderStreams && !dirty) {
+    if ((renderStreams || expectedRestart) && !dirty) {
       renderStreamsFrom(savedStreams, savedSections);
     }
     updateDirtyState();
@@ -376,7 +404,10 @@ async function loadState(renderStreams) {
     scheduleStateRefresh(ONLINE_REFRESH_MS);
     return true;
   } catch (err) {
-    if (serverState !== 'restarting') setServerState('offline');
+    if (serverState !== 'restarting') {
+      setServerState('offline');
+      if (restartMessage.dataset.i18n === 'restartComplete') showRestartMessage('');
+    }
     scheduleStateRefresh(RECOVERY_REFRESH_MS);
     return false;
   } finally {
@@ -882,46 +913,51 @@ function updateRuntimeSummary() {
   }
 }
 
+function showRestartMessage(key, type, detail = '') {
+  if (key) restartMessage.dataset.i18n = key;
+  else delete restartMessage.dataset.i18n;
+  restartMessage.textContent = key ? translate(key) : detail;
+  restartMessage.className = key || detail ? 'message visible ' + type : 'message';
+}
+
 async function requestRestart(event) {
   event.preventDefault();
+  if (operationBusy || serverState !== 'online') return;
   restartDialog.close();
+  clearTimeout(refreshTimer);
   setBusy(true);
-  const requestedRuntimeMode = runtimeMode;
-  if (requestedRuntimeMode === 'console') {
-    setServerState('offline');
-  } else {
-    setServerState('restarting');
-    armRestartTimeout();
+  const shutdown = runtimeMode === 'console';
+  setServerState(shutdown ? 'offline' : 'restarting');
+  if (!shutdown) {
+    restartFrom = serverInstanceId;
+    showRestartMessage('restartRequested', 'pending');
   }
   try {
-    await request('/api/restart', {
+    const result = await request('/api/restart', {
       method: 'POST',
       headers: { 'x-admin-request': '1' },
+      signal: AbortSignal.timeout?.(5000),
     });
-    if (requestedRuntimeMode === 'console') {
-      showMessage(translate('serverShutdown'), 'success');
-    } else {
-      showMessage(translate('restartRequested'), 'success');
-    }
+    if (shutdown) showRestartMessage('serverShutdown', 'success');
+    else restartFrom = result.serverInstanceId || restartFrom;
   } catch (err) {
-    showMessage(err.message, 'error');
-    if (requestedRuntimeMode !== 'console') setServerState('offline');
+    // An interrupted response can mean the server already stopped. Never repeat the POST.
+    if (shutdown || (err.status >= 400 && err.status < 500)) {
+      restartFrom = '';
+      showRestartMessage('', 'error', err.message);
+      setServerState('offline');
+    }
   } finally {
+    if (restartFrom) {
+      restartTimeout = setTimeout(() => {
+        restartTimeout = null;
+        setServerState('offline');
+        showRestartMessage('restartDelayed', 'pending');
+      }, RESTART_TIMEOUT_MS);
+    }
     setBusy(false);
     scheduleStateRefresh(RECOVERY_REFRESH_MS);
   }
-}
-
-function armRestartTimeout() {
-  clearRestartTimeout();
-  restartTimeout = setTimeout(() => {
-    if (serverState === 'restarting') setServerState('offline');
-  }, RESTART_TIMEOUT_MS);
-}
-
-function clearRestartTimeout() {
-  clearTimeout(restartTimeout);
-  restartTimeout = null;
 }
 
 function setServerState(nextState) {
@@ -958,7 +994,11 @@ async function request(url, options = {}) {
     window.location.replace('/');
     throw new Error('Authentication required.');
   }
-  if (!response.ok) throw new Error(body.error || translate('requestFailed', { status: response.status }));
+  if (!response.ok) {
+    const error = new Error(body.error || translate('requestFailed', { status: response.status }));
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 

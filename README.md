@@ -1,4 +1,4 @@
-# UDP Airband Server v3.0
+# UDP Airband Server v3.1
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/OA6DXV/udp-airband-server)
 
 [Documento en espanol aqui](README.es.md)
@@ -40,7 +40,7 @@ Packages are built on Debian 12 and require matching glibc and `libopus0`. ARMv6
 ```bash
 sudo apt install libopus0
 arch=$(dpkg --print-architecture)
-name=udp-airband-server-v3.0-linux-$arch
+name=udp-airband-server-v3.1-linux-$arch
 sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf "$name.tar.gz"
 cd "$name"
@@ -403,6 +403,8 @@ The stream editor lets you drag streams to reorder them, assign them to named re
 When upgrading from a release that stored layout in SQLite, export it once before starting the new release: `./bin/udp-airband-server --export-stream-layout --config /path/streams.json --sqlite-file /path/localdb.sqlite`. The tool backs up the original file, preserves the existing order and assignments, and refuses to overwrite a file that already has `sections`. Old database layout rows are ignored by the server.
 
 The connected-user chart uses the server's internal unique client counter instead of parsing logs. One-minute samples are retained for 12 hours in SQLite.
+
+After a restart request, Web Admin checks the server automatically. It confirms the restart next to the button once a new process responds. If the server is still unreachable after 15 seconds, the panel shows a delay notice and keeps checking. You can leave the page open.
 
 The restart button sends the process a graceful termination signal after confirmation. Web Admin detects `systemd` from its runtime environment and warns whether the service must be configured for automatic restart or the console process will need to be started manually. A `systemd` unit should include, for example:
 

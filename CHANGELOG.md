@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.1
+
+### English
+
+- Web Admin now confirms a restart when a new server process responds. The status stays visible next to the restart button, including during slow starts. No page refresh is needed.
+
+### Español
+
+- Web Admin ahora confirma el reinicio cuando responde un proceso nuevo. El estado permanece visible junto al botón de reinicio, incluso si el arranque tarda. Ya no hace falta recargar la página.
+
 ## v3.0
 
 ### English
