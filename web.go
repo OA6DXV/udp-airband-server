@@ -137,6 +137,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/favicon.ico":
 		path = "/assets/favicon.ico"
+	case "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
+		path = "/assets/tower.png"
 	}
 	if strings.HasPrefix(path, "/assets/") {
 		b, err := files.ReadFile(path[1:])
@@ -144,6 +146,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.HasSuffix(path, ".ico"):
 				h.Set("Content-Type", "image/x-icon")
+				h.Set("Cache-Control", "public, max-age=86400")
+			case strings.HasSuffix(path, ".png"):
+				h.Set("Content-Type", "image/png")
 				h.Set("Cache-Control", "public, max-age=86400")
 			case strings.HasSuffix(path, ".css"):
 				h.Set("Content-Type", "text/css; charset=utf-8")

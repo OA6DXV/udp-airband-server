@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -85,6 +86,21 @@ func testServer(t *testing.T) (*server, string, descriptor) {
 	h := httptest.NewServer(s)
 	t.Cleanup(func() { h.Close(); s.close() })
 	return s, h.URL, d
+}
+
+func TestPlayerArtwork(t *testing.T) {
+	_, base, _ := testServer(t)
+	for _, path := range []string{"/radio/assets/tower.png", "/apple-touch-icon.png", "/radio/apple-touch-icon-precomposed.png"} {
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || err != nil || img.Bounds().Dx() != 256 || img.Bounds().Dy() != 256 {
+			t.Fatalf("invalid artwork at %s: %s, %v", path, resp.Status, err)
+		}
+	}
 }
 
 func TestPublicPages(t *testing.T) {

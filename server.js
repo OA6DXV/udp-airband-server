@@ -247,6 +247,7 @@ const opusAudioWorkletJs = fs.readFileSync(path.join(publicDir, 'assets', 'audio
 const styleCss = fs.readFileSync(path.join(publicDir, 'assets', 'style.css'));
 const multiJs = fs.readFileSync(path.join(publicDir, 'assets', 'multi.js'));
 const faviconIco = fs.readFileSync(path.join(publicDir, 'assets', 'favicon.ico'));
+const towerPng = fs.readFileSync(path.join(publicDir, 'assets', 'tower.png'));
 const adminAssets = webAdminEnabled ? {
   html: fs.readFileSync(path.join(publicDir, 'admin', 'index.html')),
   loginHtml: fs.readFileSync(path.join(publicDir, 'admin', 'login.html')),
@@ -416,6 +417,10 @@ function handleHttpRequest(req, res) {
   }
   if (pathname === '/assets/favicon.ico') {
     sendAsset(res, faviconIco, 'image/x-icon', 'public, max-age=86400');
+    return;
+  }
+  if (pathname === '/assets/tower.png' || pathname === '/apple-touch-icon.png' || pathname === '/apple-touch-icon-precomposed.png') {
+    sendAsset(res, towerPng, 'image/png', 'public, max-age=86400');
     return;
   }
   if (pathname === '/assets/style.css') {
