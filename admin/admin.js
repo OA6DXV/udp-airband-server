@@ -161,7 +161,7 @@ const translations = {
     labelOnlyChanges: 'Solo cambiaron nombres visibles. No es necesario recargar los streams.',
     structuralChanges: 'Se detectaron cambios estructurales. Los oyentes afectados serán notificados.',
     labelChangesApplied: 'Los nombres visibles se guardaron y actualizaron en vivo. No es necesario recargar.',
-    structuralChangesApplied: 'Cambios aplicados. Los streams sin cambios siguieron en línea.'
+    structuralChangesApplied: 'Cambios aplicados. Los streams sin cambios siguieron en línea.',
     layoutOnlyChanges: 'Solo cambió el orden o la agrupación. No es necesario recargar los streams.',
     layoutChangesApplied: 'Se guardaron el orden y las secciones. No fue necesario recargar los streams.',
     discardChanges: 'Descartar cambios',

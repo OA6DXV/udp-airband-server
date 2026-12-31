@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="{{.Base}}">
+  <title>Multi Stream - UDP Airband Monitor</title>
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="multi-page">
+  <main>
+    <header>
+      <h1><a id="title" class="stream-title-link" href="./" title="Click to return home">Multi Stream</a><span id="titleStatusDot" class="title-status-dot" aria-hidden="true"></span></h1>
+      <div class="header-status">
+        <div class="active-users total-bandwidth"><strong id="totalBandwidth">Idle</strong></div>
+        <div class="active-users"><span data-i18n="users">Listeners</span><strong id="activeUsers">0</strong></div>
+        <button id="status" class="status" type="button"><span class="dot"></span><span id="statusText">Disconnected</span></button>
+        <div class="language-switch">
+          <button id="languageToggle" class="language-button" type="button" aria-haspopup="true" aria-expanded="false">
+            <span id="languageCode">EN</span><span class="caret"></span>
+          </button>
+          <div id="languageMenu" class="language-menu" hidden>
+            <button class="language-option" type="button" data-lang="en"><span class="language-radio"></span><span>English - EN</span></button>
+            <button class="language-option" type="button" data-lang="es"><span class="language-radio"></span><span>Espanol - ES</span></button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <section id="multiModeControls" class="multi-mode-controls" aria-labelledby="multiGlobalModeTitle">
+      <h2 id="multiGlobalModeTitle" data-i18n="globalModeTitle">Change mode for all streams:</h2>
+      <div class="multi-mode-actions">
+        <button id="multiRawMode" class="multi-mode-button" type="button" data-mode="raw">RAW</button>
+        <button id="multiAdpcmMode" class="multi-mode-button" type="button" data-mode="adpcm">Normal</button>
+        <button id="multiCompressedMode" class="multi-mode-button" type="button" data-mode="opus">Low Data</button>
+      </div>
+    </section>
+    <section id="multiStreams" class="multi-streams" aria-label="selected streams"></section>
+    <footer class="time-footer" aria-label="current time">
+      <div class="time-box"><span data-i18n="localTime">Local Time</span><strong id="localTime">--:--:--</strong></div>
+      <div class="time-box"><span>UTC</span><strong id="utcTime">--:--:--</strong></div>
+    </footer>
+    <footer class="project-footer">
+      <a href="https://github.com/OA6DXV/udp-airband-server" rel="noopener noreferrer">UDP Airband Server {{.Version}}</a>
+    </footer>
+  </main>
+  <div id="multiStartOverlay" class="multi-start-overlay">
+    <section class="multi-mode-notice" role="dialog" aria-modal="true" aria-labelledby="multiNoticeTitle">
+      <h2 id="multiNoticeTitle">Welcome to multistream mode</h2>
+      <p id="multiNoticeBody">Normal is used by default. Change modes globally or independently for each stream. Press Start Audio to begin playback.</p>
+      <button id="multiStartButton" class="multi-start-button" type="button">Start Audio</button>
+    </section>
+  </div>
+  <script id="streamData" type="application/json">{{.JSON}}</script>
+  <script src="assets/multi.js"></script>
+</body>
+</html>

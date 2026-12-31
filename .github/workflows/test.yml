@@ -1,7 +1,7 @@
 name: Test
 on:
   push:
-    branches: [development, main]
+    branches: [development, main, go-port]
   pull_request:
 permissions:
   contents: read
@@ -20,3 +20,19 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libopus0 build-essential python3
       - run: npm ci
       - run: npm test
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libopus0 build-essential
+      - run: make build test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: go test -tags=nodeparity -run TestNodeParity -v ./internal/audio
+      - run: AIRBAND_BINARY="$PWD/bin/udp-airband-server" npm test

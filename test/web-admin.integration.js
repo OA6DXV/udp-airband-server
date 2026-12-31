@@ -87,8 +87,8 @@ async function run() {
   }));
 
 
-  const child = childProcess.spawn(process.execPath, [
-    'server.js',
+  const child = childProcess.spawn(process.env.AIRBAND_BINARY || process.execPath, [
+    ...(process.env.AIRBAND_BINARY ? [] : ['server.js']),
     '--server-config', serverConfigPath,
     '--config', configPath,
     '--data-dir', dataDir,
@@ -709,8 +709,8 @@ async function testConfigEnabledStartup() {
   staleLayoutDatabase.db.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('config-test', 0, 'stale');
   staleLayoutDatabase.close();
 
-  const child = childProcess.spawn(process.execPath, [
-    'server.js',
+  const child = childProcess.spawn(process.env.AIRBAND_BINARY || process.execPath, [
+    ...(process.env.AIRBAND_BINARY ? [] : ['server.js']),
     '--server-config', serverConfigPath,
     '--config', configPath,
     '--data-dir', dataDir,
@@ -917,7 +917,7 @@ function openControlWebSocket(port, pathname, headers = {}) {
       parseFrames();
     });
     socket.once('connect', () => {
-      const key = Buffer.from(`integration-${Date.now()}-${Math.random()}`).toString('base64');
+      const key = require('node:crypto').randomBytes(16).toString('base64');
       socket.write([
         `GET ${pathname} HTTP/1.1`,
         `Host: 127.0.0.1:${port}`,

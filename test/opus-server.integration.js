@@ -63,8 +63,8 @@ async function main() {
     + '\n[compressed]\nenabled = false\ncodec = aac\nffmpeg = /nonexistent/ffmpeg\nopus_realtime_bitrate_8k = 6k\nadpcm_frame_ms = 100\n[audio]\nopus_worklet_target_latency_ms = 500\n';
   fs.writeFileSync(configPath, config);
   fs.writeFileSync(streamsPath, JSON.stringify({ streams: [{ name: 'test', label: 'Test', udpHost: '127.0.0.1', udpPort, sampleRate: 8000, channels: 1 }] }));
-  const child = spawn(process.execPath, [
-    path.join(__dirname, '..', 'server.js'),
+  const child = spawn(process.env.AIRBAND_BINARY || process.execPath, [
+    ...(process.env.AIRBAND_BINARY ? [] : [path.join(__dirname, '..', 'server.js')]),
     '--server-config', configPath,
     '--config', streamsPath,
     '--data-dir', path.join(directory, 'data'),
