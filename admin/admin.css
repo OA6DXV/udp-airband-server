@@ -717,6 +717,15 @@ input:invalid {
   display: block;
 }
 
+.danger-panel .message {
+  margin: 12px 0 0;
+}
+
+.message.pending {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
 .message.error {
   border-color: var(--red);
   color: #ffb7bc;

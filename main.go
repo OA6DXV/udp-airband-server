@@ -144,7 +144,7 @@ func run(argv []string) error {
 	}
 	if c.Admin {
 		handler, err = admin.New(admin.Options{
-			DB: db.DB, Assets: files, Version: version, DataDir: c.Data, Secure: c.Secure, SessionTTL: c.TTL, SessionIdle: c.Idle,
+			DB: db.DB, Assets: files, Version: version, InstanceID: s.id, DataDir: c.Data, Secure: c.Secure, SessionTTL: c.TTL, SessionIdle: c.Idle,
 			State: s.state, Geo: s.geo, Snapshot: s.snapshot, Replace: s.replace, Reload: s.reload, Restart: cancel,
 			Log: func(format string, a ...any) { logf("info", format, a...) },
 		})

@@ -125,7 +125,7 @@ func (s *server) adminStreams(live bool) []object {
 }
 func (s *server) state() any {
 	s.mu.Lock()
-	state := object{"version": version, "uptimeSeconds": int(time.Since(s.started).Seconds()), "activeUsers": len(s.visitors),
+	state := object{"version": version, "serverInstanceId": s.id, "uptimeSeconds": int(time.Since(s.started).Seconds()), "activeUsers": len(s.visitors),
 		"activeListeners": s.listeners(), "configPath": s.cfg.Streams, "runtimeMode": runtimeMode(),
 		"streams": s.adminStreams(true), "sections": s.sections}
 	s.mu.Unlock()
