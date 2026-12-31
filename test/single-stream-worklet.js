@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { encodeAdpcmFrames } = require('../lib/compressed/adpcm');
 const source = fs.readFileSync(path.join(__dirname, '../assets/app.js'), 'utf8');
 
 function functions(names) {
@@ -46,7 +45,9 @@ function fixture(secure = true) {
   const sandbox = vm.createContext({
     AudioContext: function () { return context; }, AudioWorkletNode: Worklet, WebSocket: Socket,
     Float32Array, ArrayBuffer, DataView, Date, Math, Number, String, Promise, encodeURIComponent,
-    window: { isSecureContext: secure, AudioWorkletNode: Worklet },
+    window: { isSecureContext: secure, AudioWorkletNode: Worklet, MediaMetadata: true },
+    URL, location: { origin: 'https://example' }, navigator: { mediaSession: {} },
+    MediaMetadata: class { constructor(fields) { Object.assign(this, fields); } },
     setTimeout: () => 1, clearTimeout() {}, console: { warn() {}, debug() {} },
     streamName: 'testing', clientId: 'test-client', audioContext: null, gainNode: null,
     config: { sampleRate: 8000, channels: 1, opusWorkletTargetLatencyMs: 100 },
@@ -61,7 +62,7 @@ function fixture(secure = true) {
     browserBandwidthEl: {},
     applyOutputGain() { context.gain = .42; }, requestBackgroundPlaybackSession() {},
     updateAudioButton() {}, updateGainControl() {}, connectControlWebSocket() {}, updateModeButton() {},
-    updateConnectionState() {}, updateMediaSessionMetadata() {}, setStatus(state, key) { sandbox.status = key; },
+    updateConnectionState() {}, setStatus(state, key) { sandbox.status = key; },
     isOpusRealtimeAvailable: () => sandbox.opusSupported !== false,
     appPath: value => '/' + value, appWebSocketUrl: value => 'wss://example/' + value,
     loadOpusRealtimeModule: async () => ({ OpusWebCodecsDecoder: Decoder }),
@@ -72,7 +73,7 @@ function fixture(secure = true) {
     'startOpusRealtime', 'ensureOpusRealtimeWorklet', 'ensurePcmWorkletConnected', 'configureOpusRealtimeWorklet',
     'resetOpusRealtimeWorklet', 'stopOpusRealtime', 'deliverOpusRealtimePcm',
     'handleOpusRealtimeError', 'handlePlaybackError', 'scheduleAudio',
-    'clamp', 'peakOf',
+    'clamp', 'peakOf', 'updateMediaSessionMetadata',
   ]), sandbox);
   return sandbox;
 }
@@ -87,11 +88,16 @@ async function main() {
   assert.equal(insecure.audioStarted, false);
 
   const player = fixture();
+  player.config.label = 'Test Stream';
   await vm.runInContext('startAudioPlayback()', player);
   assert.equal(player.adpcmWs.url, 'wss://example/testing/adpcm?clientId=test-client');
-  const pcm = Buffer.alloc(160 * 4);
-  for (let i = 0; i < 160; i++) pcm.writeFloatLE(Math.sin(i * .3) * .2, i * 4);
-  const packet = Uint8Array.from(encodeAdpcmFrames({ sampleRate: 8000, channels: 1, adpcmSequence: 0 }, pcm, 20)[0]).buffer;
+  const metadata = player.navigator.mediaSession.metadata;
+  assert.equal(metadata.title, 'Test Stream');
+  assert.equal(metadata.artwork[0].src, 'https://example/assets/tower.png');
+  assert.equal(metadata.artwork[0].type, 'image/png');
+  assert.equal(metadata.artwork[0].sizes, '256x256');
+  // Reference v2 ADP1 packet with 160 mono frames at 8 kHz.
+  const packet = Uint8Array.from(fs.readFileSync(path.join(__dirname, 'mono-8k.adp'))).buffer;
   player.adpcmWs.receive(packet);
   const worklet = player.opusRealtimeWorkletNode;
   assert.equal(worklet.messages.find(message => message.type === 'configure').inputSampleRate, 8000);

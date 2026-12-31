@@ -8,18 +8,8 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { DEFAULT_SERVER_CONFIG_TEMPLATE, ensureServerConfigFromTemplateWithTemp, loadServerConfig, parseArgs, setServerConfigSetting } = require('../lib/config');
-const { upsertAdministrator } = require('../lib/admin-auth');
-const { createPasswordHasher } = require('../lib/admin-password');
-const { createGeoService } = require('../lib/geo-service');
-const { aggregateGeoStats } = require('../lib/geo-stats');
-const { classifyAddress } = require('../lib/ip-privacy');
-const { detectRuntimeMode } = require('../lib/runtime');
-const { openSqliteDatabase } = require('../lib/sqlite-database');
-const { createStorage } = require('../lib/storage');
-const { findLegacyJsonFiles, migrateStorage } = require('../lib/storage-migration');
-const { createUserHistory } = require('../lib/user-history');
-const { exportStreamLayout } = require('../tools/export-stream-layout');
+const { DatabaseSync } = require('node:sqlite');
+const binary = process.env.AIRBAND_BINARY || path.resolve(__dirname, '../bin/udp-airband-server');
 
 const projectDir = path.resolve(__dirname, '..');
 const TEST_AUTH_ENV = {
@@ -35,14 +25,6 @@ run().catch((err) => {
 });
 
 async function run() {
-  testRuntimeDetection();
-  testServerConfigSettingUpdate();
-  testServerConfigTemplateUpdate();
-  testUserHistoryWindow();
-  testGeoStatsAggregation();
-  testStorageMigration();
-  testLayoutExport();
-  await testGeoPrivacyAndCache();
   const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-admin-test-'));
   const publicPort = await reserveTcpPort();
   const adminPort = await reserveTcpPort();
@@ -74,7 +56,7 @@ async function run() {
     'enabled = false',
     '',
   ].join('\n'));
-  ensureServerConfigFromTemplateWithTemp(serverConfigPath, path.join(temporaryDir, 'server.conf.tmp'), fs, path);
+  childProcess.execFileSync(binary, ['--server-config', serverConfigPath, '--data-dir', dataDir], { cwd: temporaryDir });
   fs.writeFileSync(configPath, JSON.stringify({
     streams: [{
       name: 'test',
@@ -87,8 +69,7 @@ async function run() {
   }));
 
 
-  const child = childProcess.spawn(process.execPath, [
-    'server.js',
+  const child = childProcess.spawn(binary, [
     '--server-config', serverConfigPath,
     '--config', configPath,
     '--data-dir', dataDir,
@@ -321,8 +302,8 @@ async function run() {
     assert.strictEqual(reorderPlayer.socket.destroyed, false);
     reorderPlayer.close();
     await requestJson(adminPort, '/api/streams', { method: 'PUT', body: JSON.stringify(layoutOnly) });
-    const layoutDatabase = openSqliteDatabase({ filePath: runtimeDatabasePath, fs, path });
-    assert.equal(layoutDatabase.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('stream_sections','stream_layout')").get().n, 0);
+    const layoutDatabase = new DatabaseSync(runtimeDatabasePath);
+    assert.equal(layoutDatabase.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('stream_sections','stream_layout')").get().n, 0);
     layoutDatabase.close();
     updatedPlayer.close();
 
@@ -364,140 +345,6 @@ async function run() {
   await testConfigEnabledStartup();
 }
 
-function testLayoutExport() {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-layout-export-'));
-  const configPath = path.join(directory, 'streams.json');
-  const databasePath = path.join(directory, 'localdb.sqlite');
-  try {
-    const first = { name: 'first', udpPort: 9001, sampleRate: 8000, channels: 1 };
-    const second = { ...first, name: 'second', udpPort: 9002 };
-    const original = JSON.stringify({ streams: [first, second] });
-    fs.writeFileSync(configPath, original);
-    const database = openSqliteDatabase({ filePath: databasePath, fs, path });
-    createLegacyLayout(database.db);
-    database.db.prepare('INSERT INTO stream_sections (id, name, sort_order) VALUES (?, ?, ?)').run('old-id', 'CuscoFeeder', 0);
-    database.db.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('second', 0, 'old-id');
-    database.close();
-    const result = exportStreamLayout(configPath, databasePath);
-    assert.strictEqual(fs.readFileSync(result.backupPath, 'utf8'), original);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), {
-      sections: [{ id: 'cusco', name: 'CuscoFeeder' }], streams: [{ ...second, sectionId: 'cusco' }, first],
-    });
-    assert.throws(() => exportStreamLayout(configPath, databasePath), /already defines sections/);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-function testServerConfigSettingUpdate() {
-  const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-config-test-'));
-  const filePath = path.join(temporaryDir, 'server.conf');
-  try {
-    fs.writeFileSync(filePath, [
-      '[web]',
-      'port = 8585',
-      '',
-      '[storage]',
-      '# keep this comment',
-      'sqlite_file = localdb.sqlite',
-      '',
-    ].join('\n'));
-    setServerConfigSetting(filePath, 'storage', 'sqlite_file', 'runtime.sqlite', fs, path);
-    const config = loadServerConfig(filePath, fs, path);
-    assert.strictEqual(config['storage.sqliteFile'], 'runtime.sqlite');
-    assert.match(fs.readFileSync(filePath, 'utf8'), /# keep this comment/);
-  } finally {
-    fs.rmSync(temporaryDir, { recursive: true, force: true });
-  }
-}
-
-function testServerConfigTemplateUpdate() {
-  const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-config-template-test-'));
-  const configPath = path.join(temporaryDir, 'server.conf');
-  const temporaryPath = path.join(temporaryDir, 'server.conf.tmp');
-  const template = [
-    '[web]',
-    'host = 0.0.0.0',
-    'port = 8585',
-    '',
-    '[admin]',
-    '# Keep admin on loopback.',
-    'host = 127.0.0.1',
-    'port = 8584',
-    'enabled = true',
-    '',
-  ].join('\n');
-  try {
-    let result = ensureServerConfigFromTemplateWithTemp(configPath, temporaryPath, fs, path, template);
-    assert.strictEqual(result.created, true);
-    assert.strictEqual(fs.existsSync(temporaryPath), false);
-    assert.strictEqual(loadServerConfig(configPath, fs, path)['admin.port'], '8584');
-
-    fs.writeFileSync(configPath, [
-      '[web]',
-      'port = 9000',
-      '',
-      '[admin]',
-      'enabled = false',
-      '',
-    ].join('\n'));
-    result = ensureServerConfigFromTemplateWithTemp(configPath, temporaryPath, fs, path, template);
-    const config = loadServerConfig(configPath, fs, path);
-    assert.strictEqual(result.updated, true);
-    assert.deepStrictEqual(result.added, ['web.host', 'admin.host', 'admin.port']);
-    assert.strictEqual(config['web.port'], '9000');
-    assert.strictEqual(config['admin.enabled'], 'false');
-    assert.strictEqual(config['admin.host'], '127.0.0.1');
-    assert.strictEqual(config['admin.port'], '8584');
-    assert.match(fs.readFileSync(configPath, 'utf8'), /# Keep admin on loopback./);
-    assert.strictEqual((fs.readFileSync(configPath, 'utf8').match(/^\[admin\]$/gm) || []).length, 1);
-    assert.strictEqual(fs.existsSync(temporaryPath), false);
-    assert.match(DEFAULT_SERVER_CONFIG_TEMPLATE, /\[storage\]/);
-  } finally {
-    fs.rmSync(temporaryDir, { recursive: true, force: true });
-  }
-}
-
-function testRuntimeDetection() {
-  assert.deepStrictEqual(parseArgs(['--migrate', '-D']), { migrate: true, debug: true });
-  const noTty = { stdin: {}, stdout: {}, stderr: {} };
-  assert.strictEqual(detectRuntimeMode({ INVOCATION_ID: 'test-service' }, noTty), 'systemd');
-  assert.strictEqual(detectRuntimeMode({ JOURNAL_STREAM: '8:1' }, noTty), 'systemd');
-  assert.strictEqual(detectRuntimeMode({}, { stdin: {}, stdout: { isTTY: true }, stderr: {} }), 'console');
-  assert.strictEqual(detectRuntimeMode({}, noTty), 'unknown');
-}
-
-function testUserHistoryWindow() {
-  const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-history-test-'));
-  const filePath = path.join(temporaryDir, 'user-history.json');
-  const now = Date.now();
-  fs.writeFileSync(filePath, JSON.stringify([
-    { at: now - 13 * 60 * 60 * 1000, count: 4 },
-    { at: now - 11 * 60 * 60 * 1000, count: 2 },
-  ]));
-  const history = createUserHistory({ filePath, fs, path });
-  const points = history.snapshot(now - 12 * 60 * 60 * 1000);
-  assert.deepStrictEqual(points, [{ at: now - 11 * 60 * 60 * 1000, count: 2 }]);
-  fs.rmSync(temporaryDir, { recursive: true, force: true });
-}
-
-function testGeoStatsAggregation() {
-  const result = aggregateGeoStats([
-    geoRecord('203.0.113.0', 'PE', 'Peru', 'Lima'),
-    geoRecord('203.0.114.0', 'PE', 'Peru', 'Cusco'),
-    geoRecord('203.0.115.0', 'PE', 'Peru', 'Cusco'),
-    geoRecord('203.0.116.0', 'PE', 'Peru', 'Arequipa'),
-    geoRecord('203.0.117.0', 'PE', 'Peru', 'Tacna'),
-    geoRecord('127.0.0.1', '', 'Local IP', 'Local IP', 'local'),
-  ]);
-  assert.strictEqual(result.totalListeners, 5);
-  assert.deepStrictEqual(result.countries[0].topCities, [
-    { city: 'Cusco', listeners: 2 },
-    { city: 'Arequipa', listeners: 1 },
-    { city: 'Lima', listeners: 1 },
-  ]);
-}
-
 function geoRecord(anonymizedIp, countryCode, country, city, source = 'ipwhois') {
   return {
     anonymizedIp,
@@ -510,159 +357,15 @@ function geoRecord(anonymizedIp, countryCode, country, city, source = 'ipwhois')
 }
 
 function seedGeoRecords(sqliteFile, records) {
-  const database = openSqliteDatabase({ filePath: sqliteFile, fs, path });
-  const insert = database.db.prepare(`
+  const database = new DatabaseSync(sqliteFile);
+  const insert = database.prepare(`
     INSERT INTO geo_cache (anonymized_ip, country_code, country, city, looked_up_at, source)
     VALUES (?, ?, ?, ?, ?, ?)
   `);
-  database.transaction(() => {
-    for (const record of records) {
-      insert.run(
-        record.anonymizedIp,
-        record.countryCode,
-        record.country,
-        record.city,
-        record.lookedUpAt,
-        record.source,
-      );
-    }
-  });
-  database.close();
-}
-
-function testStorageMigration() {
-  const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'udp-airband-storage-test-'));
-  const sqliteFile = path.join(temporaryDir, 'runtime.sqlite');
-  const historyPath = path.join(temporaryDir, 'user-history.json');
-  const lastHeardPath = path.join(temporaryDir, 'last-heard.json');
-  const geoCachePath = path.join(temporaryDir, 'geo-cache.json');
-  const now = Date.now();
-  const logger = { info: () => {}, warn: () => {} };
-
-  try {
-    fs.writeFileSync(historyPath, JSON.stringify([
-      { at: now - 2000, count: 2 },
-      { at: now - 1000, count: 3 },
-    ]));
-    fs.writeFileSync(lastHeardPath, JSON.stringify({ alpha: now - 5000 }));
-    fs.writeFileSync(geoCachePath, JSON.stringify({
-      '203.0.114.0': geoRecord('203.0.114.0', 'PE', 'Peru', 'Cusco'),
-    }));
-
-    const result = migrateStorage({ dataDir: temporaryDir, fs, logger, path, sqliteFile });
-    assert.strictEqual(result.userHistory, 2);
-    assert.strictEqual(result.lastHeard, 1);
-    assert.strictEqual(result.geoCache, 1);
-    assert.deepStrictEqual(findLegacyJsonFiles({ dataDir: temporaryDir, fs, path }), []);
-    assert.strictEqual(fs.existsSync(path.join(result.backupDir, 'user-history.json')), true);
-    assert.strictEqual(fs.existsSync(path.join(result.backupDir, 'last-heard.json')), true);
-    assert.strictEqual(fs.existsSync(path.join(result.backupDir, 'geo-cache.json')), true);
-
-    let database = openSqliteDatabase({ filePath: sqliteFile, fs, path });
-    assert.strictEqual(database.db.prepare('SELECT COUNT(*) AS count FROM user_history').get().count, 2);
-    assert.strictEqual(
-      database.db.prepare('SELECT last_heard_at FROM last_heard WHERE stream_name = ?').get('alpha').last_heard_at,
-      now - 5000,
-    );
-    assert.strictEqual(
-      database.db.prepare('SELECT city FROM geo_cache WHERE anonymized_ip = ?').get('203.0.114.0').city,
-      'Cusco',
-    );
-    database.close();
-
-    const storage = createStorage({ dataDir: temporaryDir, fs, logger, path, sqliteFile });
-    const history = storage.createUserHistory();
-    const lastHeard = storage.createLastHeardStore();
-    const geoCache = storage.createGeoCache();
-    const streams = [{ name: 'alpha', lastUdpAt: 0 }];
-    lastHeard.apply(streams);
-    assert.strictEqual(streams[0].lastUdpAt, now - 5000);
-    lastHeard.record('alpha', now);
-    assert.strictEqual(lastHeard.flush(), true);
-    history.record(7, now + 1000);
-    assert.strictEqual(history.snapshot(now).at(-1).count, 7);
-    assert.strictEqual(geoCache.get('203.0.114.0').countryCode, 'PE');
-    storage.close();
-
-    database = openSqliteDatabase({ filePath: sqliteFile, fs, path });
-    assert.strictEqual(
-      database.db.prepare('SELECT last_heard_at FROM last_heard WHERE stream_name = ?').get('alpha').last_heard_at,
-      now,
-    );
-    database.close();
-  } finally {
-    fs.rmSync(temporaryDir, { recursive: true, force: true });
+  for (const record of records) {
+    insert.run(record.anonymizedIp, record.countryCode, record.country, record.city, record.lookedUpAt, record.source);
   }
-}
-async function testGeoPrivacyAndCache() {
-  assert.deepStrictEqual(classifyAddress('::ffff:192.168.1.45'), {
-    anonymized: '192.168.1.45',
-    family: 4,
-    isLocal: true,
-    normalized: '192.168.1.45',
-  });
-  assert.strictEqual(classifyAddress('8.8.8.8').anonymized, '8.8.8.0');
-  assert.strictEqual(classifyAddress('2001:4860:4860::8888').anonymized, '2001:4860:4860::');
-
-  const records = new Map();
-  const cache = {
-    get: (key) => records.get(key) || null,
-    set: (record) => {
-      records.set(record.anonymizedIp, { ...record });
-      return true;
-    },
-  };
-  const messages = [];
-  const logger = {
-    debug: (event, fields) => messages.push({ event, fields }),
-    warn: (event, fields) => messages.push({ event, fields }),
-  };
-  let now = 1_700_000_000_000;
-  let lookups = 0;
-  const disabledService = createGeoService({
-    cache,
-    enabled: false,
-    logger,
-    lookup: async () => {
-      throw new Error('disabled geolocation must not make requests');
-    },
-    now: () => now,
-  });
-  await disabledService.observe('10.0.0.7');
-  assert.strictEqual(records.size, 0);
-
-  const service = createGeoService({
-    cache,
-    enabled: true,
-    logger,
-    lookup: async (address) => {
-      lookups += 1;
-      assert.strictEqual(address, '8.8.8.8');
-      return { countryCode: 'US', country: 'United States', city: 'Mountain View' };
-    },
-    now: () => now,
-    ttlMs: 30 * 24 * 60 * 60 * 1000,
-  });
-
-  await service.observe('10.0.0.7');
-  assert.deepStrictEqual(records.get('10.0.0.7'), {
-    anonymizedIp: '10.0.0.7',
-    countryCode: '',
-    country: 'Local IP',
-    city: 'Local IP',
-    lookedUpAt: now,
-    source: 'local',
-  });
-  await Promise.all([service.observe('8.8.8.8'), service.observe('8.8.8.8')]);
-  assert.strictEqual(lookups, 1);
-  assert.strictEqual(records.get('8.8.8.0').countryCode, 'US');
-  assert.strictEqual(records.get('8.8.8.0').city, 'Mountain View');
-  await service.observe('8.8.8.8');
-  assert.strictEqual(lookups, 1);
-  now += (30 * 24 * 60 * 60 * 1000) + 1;
-  await service.observe('8.8.8.8');
-  assert.strictEqual(lookups, 2);
-  assert.strictEqual(messages.some((message) => message.fields.remote === '8.8.8.8'), false);
+  database.close();
 }
 
 async function testConfigEnabledStartup() {
@@ -699,18 +402,17 @@ async function testConfigEnabledStartup() {
     'sqlite_file = runtime.sqlite',
     '',
   ].join('\n'));
-  ensureServerConfigFromTemplateWithTemp(serverConfigPath, path.join(temporaryDir, 'server.conf.tmp'), fs, path);
+  childProcess.execFileSync(binary, ['--server-config', serverConfigPath, '--data-dir', dataDir], { cwd: temporaryDir });
 
   fs.mkdirSync(dataDir, { recursive: true });
   await createTestAdministrator(path.join(dataDir, 'runtime.sqlite'));
-  const staleLayoutDatabase = openSqliteDatabase({ filePath: path.join(dataDir, 'runtime.sqlite'), fs, path });
-  createLegacyLayout(staleLayoutDatabase.db);
-  staleLayoutDatabase.db.prepare('INSERT INTO stream_sections (id, name, sort_order) VALUES (?, ?, ?)').run('stale', 'Stale DB section', 0);
-  staleLayoutDatabase.db.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('config-test', 0, 'stale');
+  const staleLayoutDatabase = new DatabaseSync(path.join(dataDir, 'runtime.sqlite'));
+  createLegacyLayout(staleLayoutDatabase);
+  staleLayoutDatabase.prepare('INSERT INTO stream_sections (id, name, sort_order) VALUES (?, ?, ?)').run('stale', 'Stale DB section', 0);
+  staleLayoutDatabase.prepare('INSERT INTO stream_layout (stream_name, sort_order, section_id) VALUES (?, ?, ?)').run('config-test', 0, 'stale');
   staleLayoutDatabase.close();
 
-  const child = childProcess.spawn(process.execPath, [
-    'server.js',
+  const child = childProcess.spawn(binary, [
     '--server-config', serverConfigPath,
     '--config', configPath,
     '--data-dir', dataDir,
@@ -750,17 +452,9 @@ async function testConfigEnabledStartup() {
 }
 
 async function createTestAdministrator(sqliteFile) {
-  const database = openSqliteDatabase({ filePath: sqliteFile, fs, path });
-  try {
-    await upsertAdministrator({
-      database,
-      password: "integration password is sufficiently long",
-      passwordHasher: createPasswordHasher({ N: 1024, maxmem: 16 * 1024 * 1024 }),
-      username: "admin",
-    });
-  } finally {
-    database.close();
-  }
+  const cwd = path.dirname(sqliteFile);
+  childProcess.execFileSync(binary, ['--sqlite-file', sqliteFile, '--createuser', 'admin',
+    '--password', 'integration password is sufficiently long'], { cwd });
 }
 
 async function loginTestAdmin(port, forwardedHttps = false) {
@@ -917,7 +611,7 @@ function openControlWebSocket(port, pathname, headers = {}) {
       parseFrames();
     });
     socket.once('connect', () => {
-      const key = Buffer.from(`integration-${Date.now()}-${Math.random()}`).toString('base64');
+      const key = require('node:crypto').randomBytes(16).toString('base64');
       socket.write([
         `GET ${pathname} HTTP/1.1`,
         `Host: 127.0.0.1:${port}`,

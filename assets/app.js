@@ -247,6 +247,7 @@ async function startAudioPlayback() {
   connectControlWebSocket();
   streamPaused = false;
   audioStarted = true;
+  updateMediaSessionMetadata();
   startSelectedMode();
   updateAudioButton();
   updateGainControl();
@@ -308,6 +309,7 @@ function connectControlWebSocket() {
         document.title = `${message.label} - UDP Airband Monitor`;
         titleLink.textContent = message.label;
         titleLink.title = t('returnHome');
+        if (audioStarted) updateMediaSessionMetadata();
         if (audioStarted && getAvailableModes().includes(preferredMode) && currentMode !== preferredMode) {
           startSelectedMode();
         }
@@ -368,7 +370,7 @@ function applyStreamUpdate(stream) {
   document.title = `${stream.label} - UDP Airband Monitor`;
   titleLink.textContent = stream.label;
   titleLink.title = t('returnHome');
-  updateMediaSessionMetadata();
+  if (audioStarted) updateMediaSessionMetadata();
 }
 
 function showStreamUnavailable() {
@@ -581,7 +583,6 @@ function startOpusRealtime() {
       });
       socket.addEventListener('error', () => setStatus('', 'opusLiveUnavailable'));
       updateModeButton();
-      updateMediaSessionMetadata();
     })
     .catch((error) => handleOpusRealtimeError(error, generation));
 }
@@ -748,11 +749,17 @@ function startAdpcm() {
 
 function updateMediaSessionMetadata() {
   if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: document.title || titleLink.textContent || streamName,
-    artist: titleLink.textContent || streamName,
-    album: 'UDP Airband Server',
-  });
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: config.label || streamName,
+      artist: 'UDP Airband Server',
+      artwork: [{
+        src: new URL(appPath('assets/tower.png'), location.origin).href,
+        sizes: '256x256',
+        type: 'image/png',
+      }],
+    });
+  } catch { /* Optional Now Playing metadata must never interrupt audio. */ }
 }
 
 function stopRaw() {

@@ -8,7 +8,7 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { DEFAULT_SERVER_CONFIG_TEMPLATE, ensureServerConfigFromTemplateWithTemp } = require('../lib/config');
+const binary = process.env.AIRBAND_BINARY || path.resolve(__dirname, '../bin/udp-airband-server');
 
 async function freeTcpPort() {
   const server = net.createServer();
@@ -52,19 +52,17 @@ async function main() {
   const configPath = path.join(directory, 'server.conf');
   const streamsPath = path.join(directory, 'streams.json');
   const generatedPath = path.join(directory, 'generated.conf');
-  const generated = ensureServerConfigFromTemplateWithTemp(generatedPath, path.join(directory, 'generated.tmp'), fs, path);
-  assert(generated.created);
+  require('node:child_process').execFileSync(binary, ['--server-config', generatedPath, '--data-dir', path.join(directory, 'data')], { cwd: directory });
   const generatedText = fs.readFileSync(generatedPath, 'utf8');
   assert(!generatedText.includes('[audio]') && !generatedText.includes('[compressed]'), 'startup must not generate audio configuration');
-  const config = DEFAULT_SERVER_CONFIG_TEMPLATE
+  const config = generatedText
     .replace('port = 8585', `port = ${httpPort}`)
     .replace(/(\[admin\][\s\S]*?enabled = )true/, '$1false')
     .replace(/(\[geo\][\s\S]*?enabled = )true/, '$1false')
     + '\n[compressed]\nenabled = false\ncodec = aac\nffmpeg = /nonexistent/ffmpeg\nopus_realtime_bitrate_8k = 6k\nadpcm_frame_ms = 100\n[audio]\nopus_worklet_target_latency_ms = 500\n';
   fs.writeFileSync(configPath, config);
   fs.writeFileSync(streamsPath, JSON.stringify({ streams: [{ name: 'test', label: 'Test', udpHost: '127.0.0.1', udpPort, sampleRate: 8000, channels: 1 }] }));
-  const child = spawn(process.execPath, [
-    path.join(__dirname, '..', 'server.js'),
+  const child = spawn(binary, [
     '--server-config', configPath,
     '--config', streamsPath,
     '--data-dir', path.join(directory, 'data'),
@@ -140,7 +138,7 @@ async function main() {
     const decoded = decodeAdpcmFrame(Uint8Array.from(normal[0]).buffer);
     assert(decoded && decoded.frames === 320, 'Normal must preserve the full input frame count');
     assert(decoded.samples.some(value => Math.abs(value) > .1), 'Normal must contain decoded audio');
-    assert(output.includes(require('../package.json').version), 'Server must report the package version');
+    assert(output.includes(fs.readFileSync(path.join(__dirname, '../VERSION'), 'utf8').trim()), 'Server must report the package version');
     assert(!output.includes('ffmpeg_start'), 'Opus playback must not spawn FFmpeg');
     // Two full frames plus the finite tail holding libopus lookahead.
     await new Promise(resolve => setTimeout(resolve, 350));

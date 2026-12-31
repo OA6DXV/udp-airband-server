@@ -4,14 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { renderMultiStreamPage } = require('../lib/streams');
 const source = fs.readFileSync(path.join(__dirname, '../assets/multi.js'), 'utf8');
 const playerSource = source.slice(source.indexOf('class MultiStreamPlayer'), source.indexOf('\nfunction peakOf('));
 assert(!source.includes('native.aac'));
 assert(!source.includes('native-gain'));
 assert(!source.includes('createBufferSource'));
 assert(!source.includes('compressed-mode'));
-assert(!renderMultiStreamPage([]).includes('nativeMultiAudio'));
+assert(!fs.readFileSync(path.join(__dirname, '../web/multi.html'), 'utf8').includes('nativeMultiAudio'));
 
 class Socket extends EventTarget {
   constructor(url) { super(); this.url = url; this.readyState = 1; }
@@ -41,7 +40,6 @@ class Decoder {
 
 async function main() {
   const adpcmModule = await import('../assets/adpcm-decoder.mjs');
-  const { encodeAdpcmFrames } = require('../lib/compressed/adpcm');
   let testNow = 1000;
   const timers = new Map();
   let timerId = 0;
@@ -137,10 +135,8 @@ async function main() {
   await first.startAudio();
   assert.equal(first.audioWs.url, 'wss://example/testing/adpcm?clientId=test-client');
   assert.equal(first.decoder, null, 'ADPCM must not allocate an Opus decoder');
-  const pcm = Buffer.alloc(160 * 4);
-  for (let i = 0; i < 160; i++) pcm.writeFloatLE(Math.sin(i * .3) * .2, i * 4);
-  const frame = encodeAdpcmFrames({ sampleRate: 8000, channels: 1, adpcmSequence: 0 }, pcm, 20)[0];
-  const packet = Uint8Array.from(frame).buffer;
+  // Reference v2 ADP1 packet with 160 mono frames at 8 kHz.
+  const packet = Uint8Array.from(fs.readFileSync(path.join(__dirname, 'mono-8k.adp'))).buffer;
   first.audioWs.receive(packet);
   assert.equal(first.worklet.messages[0].inputSampleRate, 8000);
   assert.equal(first.worklet.messages[1].frames, 160);

@@ -281,11 +281,18 @@ function loadOpusModule() {
 
 function updateMediaSessionMetadata() {
   if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: 'Multi Stream',
-    artist: players.map((player) => player.stream.label).join(', '),
-    album: 'UDP Airband Server',
-  });
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: 'Multi Stream',
+      artist: players.map((player) => player.stream.label).join(', '),
+      album: 'UDP Airband Server',
+      artwork: [{
+        src: new URL(appPath('assets/tower.png'), location.origin).href,
+        sizes: '256x256',
+        type: 'image/png',
+      }],
+    });
+  } catch { /* Optional Now Playing metadata must never interrupt audio. */ }
   try {
     navigator.mediaSession.setActionHandler('pause', () => {
       globalPaused = true;

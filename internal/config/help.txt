@@ -1,0 +1,79 @@
+
+Usage:
+  udp-airband-server [options]
+  udp-airband-server --admin-setup
+  udp-airband-server --export-stream-layout --config PATH --sqlite-file PATH
+
+Core options:
+  --version                     Print the version and exit.
+  --help, -h                    Show this help and exit.
+  -D                            Enable debug logging, timestamps, colors, and encoder output.
+  --server-config PATH          Server configuration file. Default: server.conf.
+  --server-conf PATH            Alias for --server-config.
+  --config PATH                 Streams configuration file. Overrides [streams].file.
+  --data-dir PATH               Directory for runtime data. Default: ./data.
+
+Storage:
+  --sqlite-file PATH            SQLite database path. Relative paths use --data-dir.
+  --migrate [sqlite]            Import legacy JSON runtime data into SQLite and exit.
+                                Requires Y/N confirmation and preserves JSON files as backups.
+
+Public web player:
+  --http-host HOST              Web player bind host. Overrides [web].host.
+  --http-port PORT              Web player port. Overrides [web].port.
+  --http PORT                   Alias for --http-port.
+
+Web Admin:
+  --webserver PORT              Enable Web Admin on PORT. Overrides [admin].enabled and [admin].port.
+  --webadmin PORT               Alias for --webserver.
+  --webadmin-host HOST          Web Admin bind host. Overrides [admin].host.
+  --webadmin-secure true|false  Enable Web Admin secure mode/captcha. Uses HTTPS only when key/cert exist.
+  --webadmin-key PATH           Web Admin TLS private key path. Overrides [admin].key.
+  --webadmin-cert PATH          Web Admin TLS certificate path. Overrides [admin].cert.
+  --generate-cert               Generate certs/admin.key and certs/admin.crt, update [admin],
+                                and optionally enable [ssl] for the public stream server.
+
+Administrator accounts:
+  --createuser USER [--password PASSWORD]
+                                Create an administrator account. Without --password, prompts hidden input.
+  --modifyuser USER --password [PASSWORD]
+                                Change its password and close its active sessions. Without a value, prompts hidden input.
+  --modifyuser USER enable|disable
+                                Enable or disable an account. Disabling closes active sessions.
+  --deleteuser USER             Delete an account after Y/N confirmation and close its sessions.
+  --listusers                   List accounts and their lifecycle timestamps.
+
+UDP and streams:
+  --udp-host HOST               Default UDP bind host for streams without udpHost.
+
+Geolocation:
+  --geo-key VALUE               Reserved geolocation API key setting. ipwhois does not require it.
+
+TLS / HTTPS:
+  --ssl-enabled true|false      Enable HTTPS when valid key and cert are configured.
+  --tls-enabled true|false      Alias for --ssl-enabled.
+  --tls-key PATH                TLS private key path. Overrides [ssl].key.
+  --https-key PATH              Alias for --tls-key.
+  --tls-cert PATH               TLS certificate path. Overrides [ssl].cert.
+  --https-cert PATH             Alias for --tls-cert.
+
+Audio profiles:
+  RAW                          Original float32 PCM.
+  Normal                       IMA ADPCM (default), 40 ms frames.
+  Low Data                     Native Opus, 20 ms frames, 20/32 kb/s at 8/16 kHz.
+  All profiles use AudioWorklet. Audio settings are fixed; no configuration is required.
+
+Logging:
+  --log-level LEVEL             off, error, warn, info, or debug.
+  --log-timestamps true|false   Add timestamps to logs.
+  --log-colors true|false       Color console log levels.
+
+Examples:
+  udp-airband-server
+  udp-airband-server -D
+  udp-airband-server --webserver 8584
+  udp-airband-server --createuser admin
+  udp-airband-server --modifyuser admin disable
+  udp-airband-server --listusers
+  udp-airband-server --migrate
+  udp-airband-server --config streams.json --http-host 0.0.0.0 --http-port 8585

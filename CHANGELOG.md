@@ -1,6 +1,22 @@
 # Changelog
 
-## 2.0.0-rc.1
+## v3.0
+
+### English
+
+- The Go server embeds SQLite, Web Admin and both browser players. Existing configurations and data remain compatible with v2.0.
+- Added Linux AMD64, ARM64 and ARMHF (ARMv7 hard float) packages. Install the system libopus runtime.
+- Reduced Web Admin startup memory. Password checks retain the existing scrypt parameters.
+- Added tower artwork and stream titles, improved AudioWorklet recovery after short stalls and expanded WebSocket diagnostics.
+
+### Español
+
+- El servidor en Go incluye SQLite, Web Admin y ambos reproductores. Conserva la configuración y los datos de v2.0.
+- Se añadieron paquetes para Linux AMD64, ARM64 y ARMHF (ARMv7 con punto flotante por hardware). Se necesita la biblioteca libopus del sistema.
+- Web Admin usa menos memoria al iniciar y conserva los parámetros de scrypt para verificar contraseñas.
+- Se añadió la portada de la torre y el título de la frecuencia, se mejoró la recuperación del AudioWorklet tras pausas breves y se ampliaron los diagnósticos de WebSocket.
+
+## 2.0 - 2026-12-30
 
 ### English
 

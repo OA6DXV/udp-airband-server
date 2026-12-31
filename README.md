@@ -1,9 +1,9 @@
-# UDP Airband Server
+# UDP Airband Server v3.0
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/OA6DXV/udp-airband-server)
 
 [Documento en espanol aqui](README.es.md)
 
-UDP Airband Server is a small Node.js web server for listening to one or more [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) UDP audio outputs from a browser.
+UDP Airband Server is a Go server for listening to one or more [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) UDP audio outputs from a browser.
 
 RTLSDR-Airband is an open-source airband receiver and streaming daemon. It uses SDR receivers to demodulate analog AM/NFM voice channels, commonly aviation frequencies, and can send each received channel to several outputs such as Icecast, PulseAudio, files, or raw UDP audio. See the [RTLSDR-Airband project](https://github.com/rtl-airband/RTLSDR-Airband) and its [UDP output documentation](https://github.com/rtl-airband/RTLSDR-Airband/wiki/Configuring-UDP-outputs) for the upstream receiver side.
 
@@ -25,25 +25,48 @@ The useful part of this approach is latency and simplicity. RTLSDR-Airband can k
 
 ## Installation
 
-Clone the repository and install the Node.js dependencies:
+### Linux binaries
 
-Use Node.js 22.13 or later (24 recommended) on Linux. On Debian/Ubuntu install the libopus runtime and native build tools first. Run `npm ci` again after changing Node or moving between machines to rebuild the native addon.
+Choose the package for the operating system. On Debian and Raspberry Pi OS, check `dpkg --print-architecture`, even with a 64-bit kernel.
 
-```bash
-sudo apt install build-essential python3 node-gyp libopus0
-```
+| System | Package |
+|---|---|
+| 64-bit PC or VPS | `amd64` |
+| 64-bit ARM | `arm64` |
+| 32-bit ARM hard float, ARMv7 or later | `armhf` |
 
-```bash
-git clone https://github.com/OA6DXV/udp-airband-server.git
-cd udp-airband-server
-npm ci
-```
-
-Copy the example stream configuration:
+Packages are built on Debian 12 and require matching glibc and `libopus0`. ARMv6 is outside the ARMHF target. Download your archive and `SHA256SUMS` from the build artifacts. In a new directory run
 
 ```bash
-cp streams.example.json streams.json
+sudo apt install libopus0
+arch=$(dpkg --print-architecture)
+name=udp-airband-server-v3.0-linux-$arch
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf "$name.tar.gz"
+cd "$name"
+./bin/udp-airband-server --version
+cp -n streams.example.json streams.json
+./bin/udp-airband-server
 ```
+
+Before upgrading from v2.0, stop the service and back up `server.conf`, `streams.json` and `data/`. Keep their paths, owner and permissions. Replace the Node.js command in the service with the binary path. Run one instance per database and set of ports.
+
+### Build from source
+
+Use Go 1.25 or newer, CGO and a C compiler. From the project root run
+
+```bash
+sudo apt install build-essential libopus0
+make build
+cp -n streams.example.json streams.json
+./bin/udp-airband-server
+```
+
+Review `server.conf` and `streams.json` after the first run. The process exits after creating or updating the configuration. For local tests, use `127.0.0.1` for UDP, web and admin hosts, including explicit addresses on individual streams. Run the executable again.
+
+The binary embeds SQLite, the player, AudioWorklets, Web Admin and ALTCHA. To run it on a compatible Linux host, install `libopus0` and copy the binary. Use the same working directory or specify `--server-config`, `--config` and `--data-dir`. Relative paths start in the working directory by default. SQLite paths are relative to the data directory. Stop the previous server before reusing its ports or files.
+
+`make test` runs Go tests. `make verify` adds the race detector and browser and integration tests with Node.js 22.13 or later. The server runs without Node.js or npm. To cross-build all three packages on Debian 12 AMD64, install the dependencies from the `linux` job in [.github/workflows/test.yml](.github/workflows/test.yml) and run `make release`. Archives and SHA-256 checksums appear in `dist/`.
 
 ## Server Configuration
 
@@ -109,14 +132,14 @@ Important fields:
 - `[logging].level`: service-friendly logging level. Supported values are `off`, `error`, `warn`, `info`, and `debug`. The default is `info`.
 - `[logging].timestamps`: set to `true` to prepend ISO timestamps. With `systemd`, this can usually stay `false` because `journalctl` already adds timestamps.
 - `[logging].colors`: set to `true` to color terminal logs. Keep it `false` for normal `systemd` service logs.
-- `[ssl]`: optional HTTPS mode for the same `[web]` host and port. Enable it and provide valid `key` and `cert` paths when you want Node.js to serve TLS directly. If SSL is enabled but the certificate paths are missing or invalid, the server logs a warning and falls back to HTTP on the same port.
+- `[ssl]`: optional HTTPS mode for the same `[web]` host and port. Enable it and provide valid `key` and `cert` paths when you want the Go server to serve TLS directly. If SSL is enabled but the certificate paths are missing or invalid, the server logs a warning and falls back to HTTP on the same port.
 
-Runtime metrics, Last Heard, geolocation and Web Admin authentication use built-in `node:sqlite` at `data/localdb.sqlite` by default. Stream definitions, order and sections live in `streams.json`. SQLite and libopus are required even with `[admin].enabled = false`.
+Runtime metrics, Last Heard, geolocation and Web Admin authentication use embedded SQLite at `data/localdb.sqlite` by default. Stream definitions, order and sections live in `streams.json`. SQLite and libopus are required even with `[admin].enabled = false`.
 
 If an upgrade detects legacy `data/user-history.json`, `data/last-heard.json`, or `data/geo-cache.json` files, startup prints a migration warning. Stop the server and run:
 
 ```bash
-node server.js --migrate
+./bin/udp-airband-server --migrate
 ```
 
 Migration is one-way from JSON to SQLite. It asks for `Y/N` confirmation, merges legacy records into the SQLite database, and moves the source JSON files into a timestamped `data/legacy-json-backups/` directory. SQLite-to-JSON migration is no longer supported.
@@ -161,7 +184,7 @@ Important fields:
 - `channels`: `1` for mono or `2` for stereo/interleaved input.
 - `udpHost`: optional per-stream UDP bind address. When omitted, `[udp].host` is used.
 
-Use `localhost` on the server. For other devices use HTTPS through a reverse proxy or Node TLS so AudioWorklet can start.
+Use `localhost` on the server. For other devices use HTTPS through a reverse proxy or Go TLS so AudioWorklet can start.
 
 ```text
 http://localhost:8585/
@@ -221,13 +244,13 @@ With `continuous = false`, the receiver can stop sending UDP during silence. Wit
 Start with the default local config files:
 
 ```bash
-npm start
+./bin/udp-airband-server
 ```
 
 Or pass explicit config paths:
 
 ```bash
-npm start -- \
+./bin/udp-airband-server \
   --server-config /etc/udp-airband-server/server.conf \
   --config /etc/udp-airband-server/streams.json
 ```
@@ -235,7 +258,7 @@ npm start -- \
 For manual troubleshooting, start with `-D` to enable full debug output from the server and native Opus encoders:
 
 ```bash
-node server.js -D \
+./bin/udp-airband-server -D \
   --server-config /etc/udp-airband-server/server.conf \
   --config /etc/udp-airband-server/streams.json
 ```
@@ -248,7 +271,7 @@ The server logs to stdout/stderr, so `systemd` automatically stores the output i
 
 The default `info` level is intentionally soft enough for service use. It shows startup lines, stream binds, player URLs, connection/disconnection events, warnings, and errors. It does not print all audio diagnostics.
 
-`server.conf` is local and ignored by Git, so production edits are not overwritten by `git pull`. If the file is missing, startup writes a new `server.conf` from the built-in default template and prints a visible warning block. When new settings are added in later versions, the server writes that internal template to `server.conf.tmp`, appends only missing keys to the local `server.conf`, and removes the temporary file afterwards. Existing local values are preserved. If `streams.json` is missing, the server logs a warning and starts a built-in `test` stream on UDP port `8690`, mono, `8000 Hz`.
+`server.conf` is local and ignored by Git, so production edits are not overwritten by `git pull`. If the file is missing, startup writes a new `server.conf` from the built-in default template and prints a visible warning block. When an upgrade adds settings, the server merges only the missing keys and atomically replaces the configuration file. Existing local values are preserved. If `streams.json` is missing, the server logs a warning and starts a built-in `test` stream on UDP port `8690`, mono, `8000 Hz`.
 
 Configure the normal service log level in `server.conf`:
 
@@ -269,20 +292,20 @@ level = warn
 Use `debug` in the config only if you really want persistent debug logs in `journalctl`. For temporary troubleshooting, prefer running manually with `-D`:
 
 ```bash
-node server.js -D --server-config server.conf --config streams.json
+./bin/udp-airband-server -D --server-config server.conf --config streams.json
 ```
 
-When `-D` is active, the server logs native Opus encoder lifecycle events and detailed diagnostics. `-D` enables timestamps and colors for manual terminal runs.
+`-D` logs WebSocket connections and closures by profile, saturated queues and Opus encoder lifecycle events. It also enables timestamps and colors.
 
 ## Web Admin
 
 The administration page runs on a separate loopback-only port by default and is not served from the public player port. It can be configured in `server.conf`. For private IP access such as ZeroTier, generate a self-signed certificate so browsers treat the page as a secure context:
 
 ```bash
-node server.js --generate-cert
+./bin/udp-airband-server --generate-cert
 ```
 
-Then start the server and open Web Admin with `https://HOST:8584/`. The generator uses `openssl`, creates `certs/admin.key` and `certs/admin.crt`, updates `[admin]`, and asks whether the public stream server should use the same certificate too. Enabling SSL for the public player is optional and usually unnecessary behind a reverse proxy.
+Then start the server and open Web Admin with `https://HOST:8584/`. The generator creates `certs/admin.key` and `certs/admin.crt`, updates `[admin]`, and asks whether the public stream server should use the same certificate too. Enabling SSL for the public player is optional and usually unnecessary behind a reverse proxy.
 
 ```conf
 [admin]
@@ -296,12 +319,6 @@ cert = certs/admin.crt
 
 Web Admin requires at least one enabled administrator stored in the same SQLite runtime database. Authentication supports multiple administrator accounts with scrypt password hashing, server-side SQLite sessions, CSRF protection, account/IP rate limits, and self-hosted ALTCHA Proof-of-Work v2 after three failed logins. Session tokens and ALTCHA secrets are never stored in browser storage.
 
-Install dependencies before enabling Web Admin:
-
-```bash
-npm ci
-```
-
 If `ADMIN_AUTH_SECRET` and `ADMIN_ALTCHA_SECRET` are not provided, the first Web Admin startup creates `data/admin-secrets.env` with private random values and reuses that file on later starts. Keep this file private and include it in backups.
 
 For managed production deployments, you may provide the secrets yourself in a root-owned environment file:
@@ -313,35 +330,35 @@ printf 'ADMIN_ALTCHA_SECRET=%s\n' "$(openssl rand -base64 48)" | sudo tee -a /et
 printf 'ADMIN_TRUSTED_PROXIES=127.0.0.1,::1\n' | sudo tee -a /etc/udp-airband-admin.env >/dev/null
 ```
 
-Use `node server.js --help` to print the complete command reference, including Web Admin, TLS, migration, logging, and administrator account flags. Basic administrator account management is handled from the server CLI:
+Use `./bin/udp-airband-server --help` to print the complete command reference, including Web Admin, TLS, migration, logging, and administrator account flags. Basic administrator account management is handled from the server CLI:
 
 ```bash
-node server.js --createuser USER
-node server.js --createuser USER --password 'PASSWORD'
-node server.js --modifyuser USER --password
-node server.js --modifyuser USER --password 'NEW_PASSWORD'
-node server.js --modifyuser USER disable
-node server.js --modifyuser USER enable
-node server.js --deleteuser USER
-node server.js --listusers
+./bin/udp-airband-server --createuser USER
+./bin/udp-airband-server --createuser USER --password 'PASSWORD'
+./bin/udp-airband-server --modifyuser USER --password
+./bin/udp-airband-server --modifyuser USER --password 'NEW_PASSWORD'
+./bin/udp-airband-server --modifyuser USER disable
+./bin/udp-airband-server --modifyuser USER enable
+./bin/udp-airband-server --deleteuser USER
+./bin/udp-airband-server --listusers
 ```
 
 Changing a password, disabling, or deleting an account immediately closes that account's active sessions. Deletion requires terminal confirmation and is retained as an auditable soft deletion. Creation, modification, and deletion timestamps are stored in SQLite. A deleted username can later be recreated with `--createuser`.
 
-If `--password` is omitted or passed without a value, the command prompts for the password without echo, similar to Linux account tools. Passwords supplied directly with `--password VALUE` may be retained in shell history or briefly visible in the process list. Administrator passwords require at least 5 characters; weak-looking passwords are accepted with a warning so private lab installs are not blocked. For the first or primary administrator, the compatibility command `npm run admin:setup` also prompts interactively without echo. Custom paths can be passed with `--server-config`, `--data-dir`, and `--sqlite-file`.
+If `--password` is omitted or passed without a value, the command prompts for the password without echo, similar to Linux account tools. Passwords supplied directly with `--password VALUE` may be retained in shell history or briefly visible in the process list. Administrator passwords require at least 5 characters; weak-looking passwords are accepted with a warning so private lab installs are not blocked. For the first or primary administrator, the compatibility command `./bin/udp-airband-server --admin-setup` also prompts interactively without echo. Custom paths can be passed with `--server-config`, `--data-dir`, and `--sqlite-file`.
 
 If you use the protected environment file, add it to the `systemd` service:
 
 ```ini
 [Service]
-EnvironmentFile=/etc/udp-airband-admin.env
+EnvironmentFile=-/etc/udp-airband-admin.env
 ```
 
 The complete list of supported authentication settings and safe defaults is in [`.env.example`](.env.example). Both secrets must contain at least 32 bytes and must be different. Startup fails while Web Admin is enabled if secrets, rate limits, ALTCHA parameters, or trusted-proxy ranges are unsafe. The default session lasts 8 hours with a 30-minute inactivity timeout. These limits can be set with `session_ttl_seconds` and `session_idle_seconds` under `[admin]` in `server.conf`; the matching environment variables override the file when present. Login limits are 20 attempts per IP and 15 per account in 15 minutes. Challenge generation is limited to 10 per IP and 10 per account per minute. Responses over those limits use HTTP `429` and `Retry-After`.
 
 ### Reverse proxy and Cloudflare
 
-Keep Node bound to `127.0.0.1:8584`; do not expose that port in the firewall. Cloudflare should use **Full (strict)** to a valid certificate on Apache. Apache may proxy HTTPS publicly to Node over loopback HTTP. Enable `proxy`, `proxy_http`, `headers`, and `remoteip`, then configure the virtual host along these lines:
+Keep Go bound to `127.0.0.1:8584`; do not expose that port in the firewall. Cloudflare should use **Full (strict)** to a valid certificate on Apache. Apache may proxy HTTPS publicly to Go over loopback HTTP. Enable `proxy`, `proxy_http`, `headers`, and `remoteip`, then configure the virtual host along these lines:
 
 ```apache
 RemoteIPHeader CF-Connecting-IP
@@ -353,22 +370,22 @@ ProxyPreserveHost On
 ProxyPass        / http://127.0.0.1:8584/
 ProxyPassReverse / http://127.0.0.1:8584/
 
-# Overwrite, never append, the values passed to Node.
+# Overwrite, never append, the values passed to Go.
 RequestHeader set X-Forwarded-For "expr=%{REMOTE_ADDR}"
 RequestHeader set X-Forwarded-Host "expr=%{HTTP_HOST}"
 RequestHeader set X-Forwarded-Proto "https"
 ```
 
-Download the complete, current Cloudflare ranges from `https://www.cloudflare.com/ips/`; the single range above is only a syntax example. Run `apache2ctl configtest` before reloading Apache. `ADMIN_TRUSTED_PROXIES` must contain only the address or CIDR of the proxy that connects directly to Node. With Apache on the same host, keep `127.0.0.1,::1`. Do not put Cloudflare ranges there unless Cloudflare connects directly to Node.
+Download the complete, current Cloudflare ranges from `https://www.cloudflare.com/ips/`; the single range above is only a syntax example. Run `apache2ctl configtest` before reloading Apache. `ADMIN_TRUSTED_PROXIES` must contain only the address or CIDR of the proxy that connects directly to Go. With Apache on the same host, keep `127.0.0.1,::1`. Do not put Cloudflare ranges there unless Cloudflare connects directly to Go.
 
-Node ignores `CF-Connecting-IP`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` when the immediate peer is not trusted. The proxy must overwrite forwarded headers so a browser cannot choose its own rate-limit IP. A trusted `X-Forwarded-Proto: https` marks the session cookie `Secure` while preserving HTTP on the internal Apache-to-Node hop; Node does not redirect that internal request.
+Go ignores `CF-Connecting-IP`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` when the immediate peer is not trusted. The proxy must overwrite forwarded headers so a browser cannot choose its own rate-limit IP. A trusted `X-Forwarded-Proto: https` marks the session cookie `Secure` while preserving HTTP on the internal Apache-to-Go hop; Go does not redirect that internal request.
 
 The failed-login flow is persistent: attempts 1-3 check the password without ALTCHA; the third failure enables the challenge requirement; attempt 4 and every later attempt must consume a fresh, short-lived challenge before password hashing. Waiting or changing IP does not clear it. Only a successful login resets the account counter. A successful login invalidates previous sessions for that same administrator account, without affecting other administrators. Each login is retained in the local SQLite audit history with its administrator username, untruncated client IP, start/end timestamps, close reason, and successful stream-change count. The first change stores one pre-change stream snapshot for future session-level rollback; later changes do not replace that baseline.
 
 It can also be moved to another port for one run:
 
 ```bash
-node server.js --webserver 8584
+./bin/udp-airband-server --webserver 8584
 ```
 
 `--webserver PORT` takes priority over `[admin].enabled` and `[admin].port`. The startup log reports `webadmin_config_override` so it is clear that command-line values replaced the configuration file. The older `--webadmin PORT` spelling remains available as a compatible alias.
@@ -381,9 +398,9 @@ ssh -L 8584:127.0.0.1:8584 user@SERVER_IP
 
 Then open `http://127.0.0.1:8584/` in the local browser. Do not expose this port directly to the internet: the page can add, edit, and remove feeds, change UDP hosts, ports, sample rates, and channel counts, and request a server restart.
 
-The stream editor lets you drag streams to reorder them, assign them to named receiver sections, and change the section order. The `sections` array defines section order, and the `streams` array defines stream order; optional `sectionId` assigns each stream to a section. Web Admin saves the same `streams.json` file that you can edit manually. Layout-only changes preserve listeners. Applying feed changes validates the complete configuration and updates `streams.json` without restarting Node. The yellow **Reload streams** button rereads direct edits to `streams.json` through the same validation and rollback path. Display-name-only changes preserve current listeners. Adding or removing a stream preserves unrelated audio sessions and encoders. Changing a route or its transport notifies affected players. A failed bind triggers rollback of the runtime inputs. Check manual edits on disk before restarting.
+The stream editor lets you drag streams to reorder them, assign them to named receiver sections, and change the section order. The `sections` array defines section order, and the `streams` array defines stream order; optional `sectionId` assigns each stream to a section. Web Admin saves the same `streams.json` file that you can edit manually. Layout-only changes preserve listeners. Applying feed changes validates the complete configuration and updates `streams.json` without restarting Go. The yellow **Reload streams** button rereads direct edits to `streams.json` through the same validation and rollback path. Display-name-only changes preserve current listeners. Adding or removing a stream preserves unrelated audio sessions and encoders. Changing a route or its transport notifies affected players. A failed bind triggers rollback of the runtime inputs. Check manual edits on disk before restarting.
 
-When upgrading from a release that stored layout in SQLite, export it once before starting the new release: `node tools/export-stream-layout.js /path/streams.json /path/localdb.sqlite`. The tool backs up the original file, preserves the existing order and assignments, and refuses to overwrite a file that already has `sections`. Old database layout rows are ignored by the server.
+When upgrading from a release that stored layout in SQLite, export it once before starting the new release: `./bin/udp-airband-server --export-stream-layout --config /path/streams.json --sqlite-file /path/localdb.sqlite`. The tool backs up the original file, preserves the existing order and assignments, and refuses to overwrite a file that already has `sections`. Old database layout rows are ignored by the server.
 
 The connected-user chart uses the server's internal unique client counter instead of parsing logs. One-minute samples are retained for 12 hours in SQLite.
 
@@ -391,8 +408,9 @@ The restart button sends the process a graceful termination signal after confirm
 
 ```ini
 [Service]
-ExecStart=/usr/bin/node /opt/udp-airband-server/server.js --webserver 8584
-EnvironmentFile=/etc/udp-airband-admin.env
+WorkingDirectory=/opt/udp-airband-server
+ExecStart=/opt/udp-airband-server/bin/udp-airband-server --webserver 8584
+EnvironmentFile=-/etc/udp-airband-admin.env
 User=airband
 Group=airband
 Restart=always
@@ -473,7 +491,7 @@ One Opus encoder is shared by all listeners of a frequency and remains alive for
 
 Normal broadcasts identical ADPCM frames to its listeners and sends no audio during UDP gaps. Each frame includes decoder state so playback can resume after silence.
 
-For diagnostics, run server.js -D and inspect opus_audio_diagnostics. In the browser, getAudioDiagnostics() reports decoder and AudioWorklet diagnostics. Background playback should be checked on the target device.
+For diagnostics, run ./bin/udp-airband-server -D and inspect opus_audio_diagnostics. In the browser, getAudioDiagnostics() reports decoder and AudioWorklet diagnostics. Background playback should be checked on the target device.
 
 ## Player Controls
 

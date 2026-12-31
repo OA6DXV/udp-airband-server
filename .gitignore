@@ -19,3 +19,7 @@ data/
 .env
 .env.*
 !.env.example
+
+/bin/
+/udp-airband-server
+/dist/
